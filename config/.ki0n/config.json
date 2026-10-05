@@ -1,0 +1,30 @@
+{
+  "confirm_destructive_commands": true,
+  "destructive_patterns": [
+    "\\brm\\b",
+    "\\brmdir\\b",
+    "\\bmv\\b",
+    "\\bdd\\b",
+    "\\bmkfs\\b",
+    ">",
+    "\\bchmod\\b",
+    "\\bchown\\b",
+    "\\bkill\\b",
+    "\\bpkill\\b",
+    "\\bkillall\\b",
+    "\\btruncate\\b",
+    "\\bshred\\b"
+  ],
+  "sandbox": {
+    "enabled": true,
+    "user": "Ki0n",
+    "timeout_seconds": 60
+  },
+  "model": {
+    "name": "Ki0n_v1:latest",
+    "ollama_host": "http://127.0.0.1:11434"
+  },
+  "logging": {
+    "debug_log_path": "backend/debug/debug.json"
+  }
+}

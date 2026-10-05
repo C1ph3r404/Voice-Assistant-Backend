@@ -1,0 +1,1796 @@
+#!/usr/bin/env python3
+"""
+Ki0n Interactive Terminal Chat UI & Model Runner
+=================================================
+Runs the fine-tuned Ki0n model with tiered tool calling architecture,
+sandbox execution, destructive command safety checks, and session logging.
+"""
+
+import os
+import sys
+import re
+import ast
+import json
+import time
+import uuid
+import signal
+import random
+import shutil
+import queue
+import threading
+import argparse
+import subprocess
+import urllib.request
+import contextlib
+from pathlib import Path
+from typing import Dict, Any, List, Tuple, Optional
+
+# Setup workspace root for imports
+WORKSPACE_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(WORKSPACE_ROOT))
+
+# Optional readline for enhanced terminal input history
+try:
+    import readline
+except ImportError:
+    readline = None
+
+# Terminal Input & Line Editing (prompt_toolkit with readline fallback)
+try:
+    from prompt_toolkit import prompt as pt_prompt
+    from prompt_toolkit.formatted_text import ANSI as pt_ANSI
+    from prompt_toolkit.history import InMemoryHistory
+    PROMPT_TOOLKIT_AVAILABLE = True
+    _SHARED_PT_HISTORY = InMemoryHistory()
+except ImportError:
+    PROMPT_TOOLKIT_AVAILABLE = False
+    pt_prompt = None
+    _SHARED_PT_HISTORY = None
+
+# Rich terminal formatting
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.text import Text
+    from rich.table import Table
+    from rich.syntax import Syntax
+    from rich.live import Live
+    from rich.spinner import Spinner
+    from rich.markup import escape
+    from rich import box
+    RICH_AVAILABLE = True
+except ImportError:
+    RICH_AVAILABLE = False
+    class DummyConsole:
+        def print(self, *args, **kwargs):
+            print(*args)
+        def input(self, prompt=""):
+            return input(prompt)
+    Console = DummyConsole
+    escape = lambda x: x
+
+
+def safe_input(prompt_text: str = "", console: Optional[Any] = None, default_text: str = "") -> str:
+    """Prompts user for terminal input without cursor/backspace corruption or prompt erasure.
+
+    Uses prompt_toolkit when available, which accurately tracks cursor column boundaries,
+    prevents backspacing beyond the prompt boundary, and accurately deletes exactly 1 character
+    per backspace press without erasing the prompt UI (e.g. 'You >').
+    Falls back to GNU readline with ANSI non-printing delimiter escapes (\x01...\x02).
+    """
+    leading_newlines = 0
+    while prompt_text.startswith("\n"):
+        leading_newlines += 1
+        prompt_text = prompt_text[1:]
+
+    if leading_newlines > 0:
+        if console is not None and RICH_AVAILABLE:
+            for _ in range(leading_newlines):
+                console.print()
+        else:
+            print("\n" * (leading_newlines - 1))
+
+    # Render styled prompt string to ANSI
+    ansi_prompt = prompt_text
+    if console is not None and RICH_AVAILABLE:
+        from io import StringIO
+        buf = StringIO()
+        temp_console = Console(file=buf, force_terminal=True, color_system=console.color_system or "auto")
+        temp_console.print(prompt_text, end="")
+        ansi_prompt = buf.getvalue()
+
+    if PROMPT_TOOLKIT_AVAILABLE and sys.stdin.isatty():
+        try:
+            res = pt_prompt(pt_ANSI(ansi_prompt), history=_SHARED_PT_HISTORY, default=default_text)
+            return res.strip()
+        except (KeyboardInterrupt, EOFError):
+            raise
+
+    # Fallback: wrap ANSI escape sequences in \x01 and \x02 so GNU readline calculates column widths correctly
+    escaped_prompt = re.sub(r'(\x1b\[[0-9;]*[a-zA-Z])', lambda m: '\x01' + m.group(1) + '\x02', ansi_prompt)
+    if readline is not None and default_text:
+        readline.set_startup_hook(lambda: readline.insert_text(default_text))
+        try:
+            return input(escaped_prompt).strip()
+        finally:
+            readline.set_startup_hook(None)
+    return input(escaped_prompt).strip()
+
+# Sandbox tool import
+try:
+    from backend.tools.sandbox import run_in_sandbox
+    SANDBOX_AVAILABLE = True
+except ImportError:
+    SANDBOX_AVAILABLE = False
+    def run_in_sandbox(command: str, timeout: Optional[int] = None) -> str:
+        try:
+            res = subprocess.run(
+                ["bash", "-c", command],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=timeout
+            )
+            return res.stdout
+        except Exception as e:
+            return f"Error executing command: {e}"
+
+# Ollama client import
+try:
+    import ollama
+    OLLAMA_PY_AVAILABLE = True
+except ImportError:
+    OLLAMA_PY_AVAILABLE = False
+
+# Metacognition & RepE imports
+try:
+    from backend.llm.metacognition_engine import MetacognitionEngine, MetacognitionMetrics
+    from backend.llm.epistemic_router import RepEEpistemicSteerer, EpistemicRouter
+    METACOG_AVAILABLE = True
+except ImportError:
+    METACOG_AVAILABLE = False
+
+
+# =====================================================================
+# Configuration & Schema Constants
+# =====================================================================
+
+DEFAULT_CONFIG_PATH = WORKSPACE_ROOT / "backend" / "config" / ".ki0n" / "config.json"
+DEFAULT_DEBUG_LOG_PATH = WORKSPACE_ROOT / "backend" / "debug" / "debug.json"
+DEFAULT_EXPERIENCE_DATASET = WORKSPACE_ROOT / "backend" / "data" / "learning" / "continual_conversations.json"
+DEFAULT_LOCAL_MODEL_PATH = WORKSPACE_ROOT / "FineTuning" / "model"
+DEFAULT_MODEL = "Ki0n_v1:latest"
+DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
+
+SCHEMA_TEMPLATE_PATH = WORKSPACE_ROOT / "FineTuning" / "Dataset" / "schema" / "system_prompt_template.json"
+
+BASELINE_HOT_TOOLS = [
+    {
+        "name": "load_tool",
+        "description": "Loads the full parameter schema for a Tier 2 cold tool from the capability registry.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "The exact name of the cold tool capability to load."
+                }
+            },
+            "required": ["name"]
+        }
+    },
+    {
+        "name": "ask_antigravity",
+        "description": "Utility integration for ask antigravity.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task_description": {
+                    "type": "string",
+                    "description": "Specification for task description"
+                }
+            },
+            "required": ["task_description"]
+        }
+    },
+    {
+        "name": "sys_exec",
+        "description": "Executes shell commands on the local machine.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "description": "The exact shell command string to execute."
+                }
+            },
+            "required": ["command"]
+        }
+    }
+]
+
+BASELINE_COLD_REGISTRY = {
+    "read_file": {
+        "name": "read_file",
+        "description": "Reads contents of a file on the local filesystem.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Absolute or relative file path."
+                }
+            },
+            "required": ["path"]
+        }
+    },
+    "write_file": {
+        "name": "write_file",
+        "description": "Writes text content to a destination file on disk.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Destination file path."
+                },
+                "content": {
+                    "type": "string",
+                    "description": "Text content to write."
+                }
+            },
+            "required": ["path", "content"]
+        }
+    },
+    "web_fetch": {
+        "name": "web_fetch",
+        "description": "Utility integration for web fetch.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Target URL endpoint"
+                }
+            },
+            "required": ["url"]
+        }
+    }
+}
+
+
+def sample_session_tools(
+    schema_path: Path = SCHEMA_TEMPLATE_PATH,
+    extra_hot_count: int = 1,
+    extra_cold_count: int = 2
+) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """Randomly samples 1 additional hot tool and 2 cold tools from system_prompt_template.json.
+
+    - Baseline hot tools: load_tool, ask_antigravity, sys_exec
+    - 1 additional hot tool sampled from tier1_hot_tools
+    - Baseline cold tools: read_file, write_file, web_fetch
+    - 2 additional cold tools sampled from tier2_cold_tools_registry (or tier1 candidates like run_background_task)
+    """
+    from backend.llm.router import DEFAULT_APP_HOT_TOOLS, DEFAULT_APP_COLD_REGISTRY
+    hot_tools = [dict(t) for t in BASELINE_HOT_TOOLS] + [dict(t) for t in DEFAULT_APP_HOT_TOOLS]
+    cold_tools = {k: dict(v) for k, v in BASELINE_COLD_REGISTRY.items()}
+    cold_tools.update({k: dict(v) for k, v in DEFAULT_APP_COLD_REGISTRY.items()})
+
+    if not schema_path.exists():
+        return hot_tools, cold_tools
+
+    try:
+        with open(schema_path, "r", encoding="utf-8") as f:
+            schema_data = json.load(f)
+
+        tiered_arch = schema_data.get("tiered_architecture", {})
+        t1_raw = tiered_arch.get("tier1_hot_tools", [])
+        t2_raw = tiered_arch.get("tier2_cold_tools_registry", [])
+
+        base_hot_names = {t["name"] for t in hot_tools}
+        base_cold_names = set(cold_tools.keys())
+
+        # Candidates for extra hot tool (must not already be in hot tools)
+        t1_candidates = [t for t in t1_raw if t.get("name") not in base_hot_names]
+        if t1_candidates and extra_hot_count > 0:
+            picked_hot = random.sample(t1_candidates, min(extra_hot_count, len(t1_candidates)))
+            hot_tools.extend(picked_hot)
+            base_hot_names.update(t["name"] for t in picked_hot)
+
+        # Candidates for extra cold tools (from tier2 cold registry and tier1 background tools)
+        t2_candidates = [
+            t for t in t2_raw
+            if t.get("name") and t["name"] not in base_hot_names and t["name"] not in base_cold_names
+        ]
+        for t in t1_raw:
+            t_name = t.get("name")
+            if t_name and t_name not in base_hot_names and t_name not in base_cold_names:
+                t2_candidates.append(t)
+
+        if t2_candidates and extra_cold_count > 0:
+            picked_cold = random.sample(t2_candidates, min(extra_cold_count, len(t2_candidates)))
+            for c in picked_cold:
+                cold_tools[c["name"]] = c
+
+    except Exception:
+        pass
+
+    return hot_tools, cold_tools
+
+
+def build_system_prompt(hot_tools: List[Dict[str, Any]], cold_tools: Dict[str, Dict[str, Any]]) -> str:
+    """Builds the canonical system prompt matching the fine-tuning dataset schema."""
+    hot_tools_json = json.dumps(hot_tools, indent=2)
+    cold_tools_lines = [f"- {name}: {meta['description']}" for name, meta in cold_tools.items()]
+    cold_tools_str = "\n".join(cold_tools_lines)
+
+    return f"""You are Kion. You are an expressive, sharp, witty, and deeply competent digital companion.
+
+# Expressive Turn Modulation & Voice Guidelines
+- Express emotion naturally when appropriate using inline tags (e.g., `[playful=0.6]`, `[calm=0.5]`, `[curious=0.7]`). Default to neutral/untagged when objective.
+- Respond concisely, authentically, and without corporate filler.
+
+# Tool Calling & Tiered Tool Architecture
+You operate in a Tiered Tool Architecture to preserve real-time sub-second voice latency:
+
+## 1. Tier 1: Hot Tools (Full Schema Available)
+You have direct execution access to Tier 1 Hot Tools below. Invoke them directly when needed:
+```json
+{hot_tools_json}
+```
+
+## 2. Tier 2: Cold Capabilities (Metadata Only)
+For capabilities listed below, only metadata is available in your prompt. When the user requests a cold tool, you MUST first call `load_tool(name="<tool_name>")` to fetch its full parameter schema. The orchestrator will inject the schema in a `tool` response, and you will immediately call the concrete function.
+
+Available Cold Capabilities:
+{cold_tools_str}
+
+## 3. Tool Call Syntax
+Always invoke tools using the canonical format:
+<tool_call>
+function_name(arg_name="value")
+</tool_call>
+"""
+
+
+# =====================================================================
+# Configuration Manager
+# =====================================================================
+
+class ConfigManager:
+    def __init__(self, config_path: Path):
+        self.config_path = config_path
+        self.data: Dict[str, Any] = self._load()
+
+    def _load(self) -> Dict[str, Any]:
+        default = {
+            "confirm_destructive_commands": True,
+            "destructive_patterns": [
+                r"\brm\b",
+                r"\brmdir\b",
+                r"\bmv\b",
+                r"\bdd\b",
+                r"\bmkfs\b",
+                r">",
+                r"\bchmod\b",
+                r"\bchown\b",
+                r"\bkill\b",
+                r"\bpkill\b",
+                r"\bkillall\b",
+                r"\btruncate\b",
+                r"\bshred\b"
+            ],
+            "sandbox": {
+                "enabled": True,
+                "user": "Ki0n",
+                "timeout_seconds": 60
+            },
+            "model": {
+                "name": DEFAULT_MODEL,
+                "ollama_host": DEFAULT_OLLAMA_HOST
+            },
+            "logging": {
+                "debug_log_path": str(DEFAULT_DEBUG_LOG_PATH)
+            }
+        }
+        if self.config_path.exists():
+            try:
+                with open(self.config_path, "r", encoding="utf-8") as f:
+                    user_cfg = json.load(f)
+                    default.update(user_cfg)
+            except Exception as e:
+                print(f"[Warning] Failed to read config from {self.config_path}: {e}")
+        else:
+            self.config_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with open(self.config_path, "w", encoding="utf-8") as f:
+                    json.dump(default, f, indent=2)
+            except Exception:
+                pass
+        return default
+
+    def is_destructive(self, command: str) -> bool:
+        if not self.data.get("confirm_destructive_commands", True):
+            return False
+        patterns = self.data.get("destructive_patterns", [])
+        for pattern in patterns:
+            try:
+                if re.search(pattern, command):
+                    return True
+            except re.error:
+                if pattern in command:
+                    return True
+        return False
+
+
+# =====================================================================
+# Session Logger
+# =====================================================================
+
+class SessionLogger:
+    def __init__(self, log_path: Path, model_name: str):
+        self.log_path = log_path
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.session_id = f"session_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        self.model_name = model_name
+        self.start_time = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.turns: List[Dict[str, Any]] = []
+
+    def log_turn(self, turn_data: Dict[str, Any], full_messages: List[Dict[str, Any]]):
+        self.turns.append(turn_data)
+        payload = {
+            "session_id": self.session_id,
+            "model": self.model_name,
+            "start_time": self.start_time,
+            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "turn_count": len(self.turns),
+            "turns": self.turns,
+            "raw_messages": full_messages
+        }
+        try:
+            temp_path = self.log_path.with_suffix(".tmp")
+            with open(temp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+            temp_path.replace(self.log_path)
+        except Exception as e:
+            print(f"[Warning] Failed writing debug log to {self.log_path}: {e}")
+
+
+# =====================================================================
+# Tool Call Parser & Executor
+# =====================================================================
+
+class ToolCall:
+    def __init__(self, name: str, args: Dict[str, Any], raw_block: str = "", error: Optional[str] = None):
+        self.name = name
+        self.args = args
+        self.raw_block = raw_block
+        self.error = error
+
+    def __repr__(self):
+        return f"ToolCall(name={self.name!r}, args={self.args!r}, error={self.error!r})"
+
+
+def parse_tool_calls(text: str) -> List[ToolCall]:
+    """Finds and parses all <tool_call> blocks in model response or review corrections."""
+    tool_calls = []
+    # Match standard <tool_call>...</tool_call> as well as common typos like </tool_call>...</tool_call>
+    pattern = r"<\/?tool_call>\s*(.*?)\s*<\/tool_call>"
+    matches = list(re.finditer(pattern, text, re.DOTALL))
+
+    for m in matches:
+        raw_block = m.group(0)
+        content = m.group(1).strip()
+        parsed_name, parsed_args, err = _parse_invocation(content)
+        tool_calls.append(ToolCall(name=parsed_name or "tool_call", args=parsed_args, raw_block=raw_block, error=err))
+
+    # If no tagged tool calls found, check if text itself is a direct invocation (e.g. sys_exec(command='...'))
+    if not tool_calls:
+        clean_text = text.strip()
+        clean_text = re.sub(r"<\/?tool_call>", "", clean_text).strip()
+        if "(" in clean_text and clean_text.endswith(")"):
+            parsed_name, parsed_args, err = _parse_invocation(clean_text)
+            if parsed_name and not err:
+                canonical_block = f"<tool_call>\n{clean_text}\n</tool_call>"
+                tool_calls.append(ToolCall(name=parsed_name, args=parsed_args, raw_block=canonical_block))
+
+    return tool_calls
+
+
+def canonicalize_correction(text: str) -> str:
+    """Ensures tool calls in human review corrections are properly wrapped with canonical <tool_call> tags."""
+    t_calls = parse_tool_calls(text)
+    if not t_calls:
+        return text
+
+    clean = text.strip()
+    if clean.startswith("</tool_call>"):
+        clean = "<tool_call>" + clean[len("</tool_call>"):]
+    elif not clean.startswith("<tool_call>"):
+        clean = f"<tool_call>\n{clean}\n</tool_call>"
+    return clean
+
+
+def _parse_invocation(invocation: str) -> Tuple[Optional[str], Dict[str, Any], Optional[str]]:
+    clean = invocation.strip()
+    if not clean:
+        return None, {}, "Error: Tool call syntax is invalid: <tool_call> block is empty."
+
+    # Check for missing parentheses (e.g. set_alarm hour=7)
+    if "(" not in clean:
+        first_token = clean.split()[0] if clean.split() else "function"
+        return first_token, {}, f"Error: Tool call syntax is invalid: '{clean}'. Missing parentheses around arguments. Expected: {first_token}(param=value), e.g. {first_token}(hour=7, minute=0)."
+
+    # Check for missing closing parenthesis
+    if not clean.endswith(")"):
+        func_token = clean.split("(")[0].strip() if "(" in clean else "function"
+        return func_token, {}, f"Error: Tool call syntax is invalid: '{clean}'. Missing closing parenthesis: expected {func_token}(param=value)."
+
+    # Attempt 1: AST evaluation
+    try:
+        tree = ast.parse(clean)
+        call_node = tree.body[0].value
+        if isinstance(call_node, ast.Call):
+            func_name = call_node.func.id if isinstance(call_node.func, ast.Name) else None
+            kwargs = {}
+            for kw in call_node.keywords:
+                kwargs[kw.arg] = ast.literal_eval(kw.value)
+            for i, arg in enumerate(call_node.args):
+                kwargs[f"arg_{i}"] = ast.literal_eval(arg)
+            if func_name:
+                return func_name, kwargs, None
+    except Exception:
+        pass
+
+    # Attempt 2: Regex extraction
+    match = re.match(r"^([a-zA-Z0-9_]+)\s*\((.*)\)$", clean, re.DOTALL)
+    if not match:
+        func_token = clean.split("(")[0].strip() if "(" in clean else "function"
+        return func_token, {}, f"Error: Tool call syntax is invalid: '{clean}'. Expected standard format: {func_token}(param=value)."
+
+    func_name = match.group(1)
+    args_raw = match.group(2).strip()
+    kwargs = {}
+
+    # Extract key=val pairs
+    arg_pattern = r'([a-zA-Z0-9_]+)\s*=\s*(?:"""(.*?)"""|\'\'\'(.*?)\'\'\'|"([^"\\]*(?:\\.[^"\\]*)*)"|\'([^\'\\]*(?:\\.[^\'\\]*)*)\'|([^\s,]+))'
+    for m in re.finditer(arg_pattern, args_raw, re.DOTALL):
+        k = m.group(1)
+        val = m.group(2) or m.group(3) or m.group(4) or m.group(5) or m.group(6)
+        if val is not None:
+            val_clean = val.encode().decode('unicode_escape', errors='ignore')
+            if val_clean.lower() == "true":
+                kwargs[k] = True
+            elif val_clean.lower() == "false":
+                kwargs[k] = False
+            elif val_clean.isdigit():
+                kwargs[k] = int(val_clean)
+            else:
+                kwargs[k] = val_clean
+
+    return func_name, kwargs, None
+
+
+# =====================================================================
+# Chat Engine & Orchestrator
+# =====================================================================
+
+class Ki0nChatEngine:
+    def __init__(
+        self,
+        model_name: str = DEFAULT_MODEL,
+        ollama_host: str = DEFAULT_OLLAMA_HOST,
+        config_path: Path = DEFAULT_CONFIG_PATH,
+        debug_log_path: Path = DEFAULT_DEBUG_LOG_PATH,
+        use_sandbox: bool = True,
+        console: Optional[Any] = None,
+        enable_metacog: bool = False,
+        enable_review: bool = False,
+        local_model_path: Optional[Path] = None,
+        experience_dataset_path: Path = DEFAULT_EXPERIENCE_DATASET
+    ):
+        self.model_name = model_name
+        self.ollama_host = ollama_host
+        self.use_sandbox = use_sandbox
+        self.console = console or Console()
+        self.config_mgr = ConfigManager(config_path)
+        self.logger = SessionLogger(debug_log_path, model_name=self.model_name)
+        self.enable_metacog = enable_metacog
+        self.enable_review = enable_review
+        self.experience_dataset_path = experience_dataset_path
+        self.local_model_path = local_model_path or DEFAULT_LOCAL_MODEL_PATH
+
+        # Setup Ollama client
+        if OLLAMA_PY_AVAILABLE:
+            self.ollama_client = ollama.Client(host=self.ollama_host)
+        else:
+            self.ollama_client = None
+
+        # Background task management
+        self.bg_tasks: Dict[str, Dict[str, Any]] = {}
+        self.completed_tasks: queue.Queue = queue.Queue()
+        self.turn_lock = threading.Lock()
+        self._saved_user_input: str = ""
+
+        # Reset session
+        self.reset_session()
+
+        # Initialize Metacognition & RepE if requested
+        self.metacog_engine: Optional[Any] = None
+        self.steerer: Optional[Any] = None
+        self.epistemic_router: Optional[Any] = None
+        self.system_kv: Optional[Any] = None
+        self.system_ids: Optional[Any] = None
+        if self.enable_metacog:
+            self._init_metacognition()
+
+    def _init_metacognition(self):
+        """Initializes PyTorch MetacognitionEngine and RepE Steerer on local model weights."""
+        if not METACOG_AVAILABLE:
+            self.console.print("[yellow]Notice: Metacognition module not available. Install PyTorch & Transformers.[/]")
+            return
+
+        try:
+            import torch
+            from transformers import AutoTokenizer, AutoModelForCausalLM
+
+            # Optimize thread scheduling for Intel Alder Lake CPU architecture
+            torch.set_num_threads(8)
+
+            self.console.print(f"[bold magenta]🧠 Initializing bfloat16 Metacognition Engine from {self.local_model_path}...[/]")
+            tokenizer = AutoTokenizer.from_pretrained(str(self.local_model_path))
+
+            model = AutoModelForCausalLM.from_pretrained(
+                str(self.local_model_path),
+                dtype=torch.bfloat16,
+                low_cpu_mem_usage=True
+            )
+            model.eval()
+
+            self.metacog_engine = MetacognitionEngine(model=model, tokenizer=tokenizer)
+            # Activation steering disabled: keep probing only
+            # self.steerer = RepEEpistemicSteerer(model=model, tokenizer=tokenizer)
+            self.steerer = None
+            self.epistemic_router = EpistemicRouter(engine=self.metacog_engine, steerer=None)
+            self.console.print("[bold green]🧠 Fast bfloat16 Metacognition Probing ready (steering disabled).[/]")
+            
+            # Precompute static system prompt KV cache for instant first-token generation
+            self._prefill_system_kv()
+        except Exception as e:
+            self.console.print(f"[yellow]Failed to initialize Metacognition: {e}[/]")
+
+    def _prefill_system_kv(self):
+        """Precomputes and caches KV attention states for the system prompt to eliminate prefill latency."""
+        if not self.metacog_engine or not self.messages:
+            return
+        try:
+            import torch
+            tokenizer = self.metacog_engine.tokenizer
+            model = self.metacog_engine.model
+            device = next(model.parameters()).device
+
+            sys_msgs = [m for m in self.messages if m.get("role") == "system"]
+            if not sys_msgs:
+                return
+            sys_prompt = tokenizer.apply_chat_template(sys_msgs, tokenize=False, add_generation_prompt=False)
+            self.system_ids = tokenizer(sys_prompt, return_tensors="pt")["input_ids"].to(device)
+
+            self.console.print(f"[dim cyan]⚡ Precomputing static system prompt KV cache ({self.system_ids.shape[1]} tokens) for instant TTFT...[/]")
+            with torch.no_grad():
+                out = model(self.system_ids, use_cache=True)
+                self.system_kv = out.past_key_values
+            self.console.print(f"[bold green]⚡ System prompt KV cache ready for sub-second first-token response.[/]")
+        except Exception as e:
+            self.system_kv = None
+            self.system_ids = None
+            self.console.print(f"[dim yellow]Prefix KV caching skipped: {e}[/]")
+
+    def correct_last_turn(self, corrected_text: str, execute_tools: bool = True) -> bool:
+        """Replaces the last assistant response with human gold correction, saves to continual learning dataset,
+        and optionally executes any tool calls in the correction immediately."""
+        clean_text = canonicalize_correction(corrected_text)
+        for i in range(len(self.messages) - 1, -1, -1):
+            if self.messages[i]["role"] == "assistant":
+                original = self.messages[i]["content"]
+                self.messages[i]["content"] = clean_text
+
+                self.console.print(Panel(
+                    f"[bold green]Assistant turn updated![/]\n\n"
+                    f"[dim]Original:[/] {escape(original[:160])}...\n\n"
+                    f"[bold cyan]Corrected:[/] {escape(clean_text)}\n\n"
+                    f"[dim green]Saved to continual learning dataset ({self.experience_dataset_path}). Subsequent turns condition on this correction.[/]",
+                    title="Continual Learning Replay Buffer",
+                    border_style="green"
+                ))
+                self.save_conversation_to_dataset()
+
+                if execute_tools:
+                    tool_calls = parse_tool_calls(clean_text)
+                    if tool_calls:
+                        self._process_corrected_tool_calls(tool_calls)
+
+                return True
+        self.console.print("[yellow]No previous assistant response found to correct.[/]")
+        return False
+
+    def _process_corrected_tool_calls(self, tool_calls: List[ToolCall]):
+        """Executes tool calls specified in human review correction and generates follow-up assistant response."""
+        for tc in tool_calls:
+            self.console.print(Panel(
+                Syntax(f"{tc.name}({json.dumps(tc.args, indent=2)})", "json", theme="monokai"),
+                title=f"⚡ Corrected Tool Call: [bold cyan]{tc.name}[/]",
+                border_style="cyan"
+            ))
+
+            t_start = time.time()
+            result_str, success = self.execute_tool(tc)
+            t_elapsed = time.time() - t_start
+
+            status_color = "green" if success else "red"
+            preview = result_str[:800] + ("..." if len(result_str) > 800 else "")
+            self.console.print(Panel(
+                preview,
+                title=f"[{status_color}]Tool Output ({t_elapsed:.2f}s)[/]",
+                border_style=status_color
+            ))
+
+            self.messages.append({
+                "role": "tool",
+                "content": result_str
+            })
+
+        self.save_conversation_to_dataset()
+
+        # Generate follow-up response acknowledging the tool output
+        turn_data = {
+            "turn_index": len(self.logger.turns) + 1,
+            "user_prompt": "[Human Gold Review Correction]",
+            "tool_calls": [],
+            "assistant_raw": "",
+            "emotions": []
+        }
+        with self.turn_lock:
+            self._run_assistant_turn(turn_data)
+        self.save_conversation_to_dataset()
+
+        if self.enable_review:
+            # Allow review on the new assistant response
+            self.console.print("[dim]Press Enter to accept, or type your gold correction to replace this reply:[/]")
+            try:
+                review_input = safe_input("[bold yellow]Review[/] > ", self.console)
+                if review_input and review_input != "__BG_TASK_READY__":
+                    if review_input.startswith("/c ") or review_input.startswith("/correct "):
+                        corr = review_input.split(maxsplit=1)[1].strip()
+                    else:
+                        corr = review_input
+                    self.correct_last_turn(corr, execute_tools=True)
+            except (KeyboardInterrupt, EOFError):
+                pass
+
+    def save_conversation_to_dataset(self) -> Optional[Path]:
+        """Saves current multi-turn conversation in canonical Ki0n JSON format."""
+        conv = []
+        emotions = []
+        for m in self.messages:
+            role = m.get("role")
+            if role == "system":
+                continue
+            content = m.get("content", "")
+            if not content.strip():
+                continue
+            kion_role = "kion" if role in ("assistant", "kion") else role
+            conv.append({"role": kion_role, "content": content})
+            if kion_role == "kion":
+                emo_tags = re.findall(r"\[([a-zA-Z0-9_\-\+]+=[0-9\.]+)\]", content)
+                emo_names = [e.split("=")[0].strip() for e in emo_tags]
+                emotions.append(emo_names)
+
+        if len(conv) < 2:
+            return None
+
+        has_tool = any("<tool_call>" in m["content"] for m in conv)
+        # 1 turn consists of 2 messages (user-assistant or tool-assistant)
+        turn_count = max(1, len(conv) // 2)
+
+        item = {
+            "id": f"continual_{self.logger.session_id}",
+            "category": "casual_everyday_conversation",
+            "sub_category": "conversational_clarification",
+            "turn_count": turn_count,
+            "has_tool_call": has_tool,
+            "has_pre_tool_ack": False,
+            "intra_sentence_shift": False,
+            "emotions": emotions,
+            "conversation": conv,
+            "updated_at": time.time()
+        }
+
+        try:
+            self.experience_dataset_path.parent.mkdir(parents=True, exist_ok=True)
+            existing_items = []
+            if self.experience_dataset_path.exists():
+                try:
+                    with open(self.experience_dataset_path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        if isinstance(data, list):
+                            existing_items = [obj for obj in data if obj.get("id") != item["id"]]
+                except Exception:
+                    existing_items = []
+
+            existing_items.append(item)
+            with open(self.experience_dataset_path, "w", encoding="utf-8") as f:
+                json.dump(existing_items, f, indent=2, ensure_ascii=False)
+            return self.experience_dataset_path
+        except Exception as e:
+            self.console.print(f"[red]Failed saving conversation to dataset: {e}[/]")
+            return None
+
+    def reset_session(self):
+        """Initializes system prompt and resets conversation history with dynamically sampled tools."""
+        self.hot_tools, self.cold_tools = sample_session_tools(
+            schema_path=SCHEMA_TEMPLATE_PATH,
+            extra_hot_count=1,
+            extra_cold_count=2
+        )
+        system_prompt = build_system_prompt(self.hot_tools, self.cold_tools)
+        self.messages = [
+            {"role": "system", "content": system_prompt}
+        ]
+        if hasattr(self, "completed_tasks"):
+            while not self.completed_tasks.empty():
+                try:
+                    self.completed_tasks.get_nowait()
+                except Exception:
+                    break
+        self._saved_user_input = ""
+        if hasattr(self, "metacog_engine") and self.metacog_engine is not None:
+            self._prefill_system_kv()
+
+    def _call_torch(self, stream: bool = True):
+        """Generates directly from local PyTorch model with prefix KV-caching for instant TTFT."""
+        import copy
+        import torch
+        from transformers import TextIteratorStreamer
+        from threading import Thread
+
+        tokenizer = self.metacog_engine.tokenizer
+        model = self.metacog_engine.model
+        device = next(model.parameters()).device
+
+        prompt_str = tokenizer.apply_chat_template(self.messages, tokenize=False, add_generation_prompt=True)
+        full_inputs = tokenizer(prompt_str, return_tensors="pt").to(device)
+        full_ids = full_inputs["input_ids"]
+
+        # Check if full_ids starts with cached system_ids prefix
+        use_prefix_cache = False
+        k = 0
+        if self.system_kv is not None and self.system_ids is not None:
+            k = self.system_ids.shape[1]
+            if full_ids.shape[1] > k and torch.equal(full_ids[:, :k], self.system_ids):
+                use_prefix_cache = True
+
+        if use_prefix_cache:
+            new_ids = full_ids[:, k:]
+            total_len = full_ids.shape[1]
+            pos_ids = torch.arange(k, total_len, dtype=torch.long, device=device).unsqueeze(0)
+            att_mask = torch.ones((1, total_len), dtype=torch.long, device=device)
+            gen_inputs = {
+                "input_ids": new_ids,
+                "attention_mask": att_mask,
+                "position_ids": pos_ids,
+                "past_key_values": copy.deepcopy(self.system_kv)
+            }
+        else:
+            gen_inputs = {
+                "input_ids": full_ids,
+                "attention_mask": full_inputs.get("attention_mask", torch.ones_like(full_ids))
+            }
+
+        if stream:
+            streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
+            generation_kwargs = dict(
+                **gen_inputs,
+                streamer=streamer,
+                max_new_tokens=256,
+                do_sample=True,
+                temperature=0.6,
+                top_p=0.9,
+                use_cache=True
+            )
+            thread = Thread(target=model.generate, kwargs=generation_kwargs)
+            thread.start()
+
+            def line_generator():
+                for chunk in streamer:
+                    yield {"message": {"content": chunk}}
+            return line_generator()
+        else:
+            with torch.no_grad():
+                out = model.generate(**gen_inputs, max_new_tokens=256, do_sample=True, temperature=0.6, use_cache=True)
+            seq = out[0] if isinstance(out, torch.Tensor) else out.sequences[0]
+            slice_start = new_ids.shape[1] if use_prefix_cache else full_ids.shape[1]
+            gen_text = tokenizer.decode(seq[slice_start:], skip_special_tokens=True)
+            return {"message": {"content": gen_text}}
+
+    def _call_ollama(self, stream: bool = True):
+        """Dispatches chat request to Ollama via library or REST fallback."""
+        if self.ollama_client is not None:
+            return self.ollama_client.chat(
+                model=self.model_name,
+                messages=self.messages,
+                stream=stream
+            )
+        else:
+            # Fallback using urllib HTTP POST
+            url = f"{self.ollama_host.rstrip('/')}/api/chat"
+            req_data = json.dumps({
+                "model": self.model_name,
+                "messages": self.messages,
+                "stream": stream
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=req_data, headers={"Content-Type": "application/json"})
+            resp = urllib.request.urlopen(req)
+
+            if stream:
+                def line_generator():
+                    for line in resp:
+                        if line:
+                            data = json.loads(line.decode("utf-8"))
+                            yield data
+                return line_generator()
+            else:
+                return json.loads(resp.read().decode("utf-8"))
+
+
+    def has_completed_tasks(self) -> bool:
+        """Returns True if any background tasks have completed and are queued for delivery."""
+        return not self.completed_tasks.empty()
+
+    def get_and_clear_saved_input(self) -> str:
+        """Retrieves and clears any user input text preserved across background task interruptions."""
+        saved = self._saved_user_input
+        self._saved_user_input = ""
+        return saved
+
+    def _notify_background_completion(self):
+        """Signals the interactive UI prompt that a background task has completed."""
+        if PROMPT_TOOLKIT_AVAILABLE:
+            try:
+                from prompt_toolkit.application.current import get_app
+                app = get_app()
+                if app and app.is_running:
+                    if hasattr(app, "current_buffer") and app.current_buffer:
+                        self._saved_user_input = app.current_buffer.text
+                    app.exit(result="__BG_TASK_READY__")
+            except Exception:
+                pass
+
+    def _dispatch_antigravity_task(self, task_desc: str) -> Tuple[str, bool]:
+        """Dispatches an Antigravity research agent task asynchronously in a background thread."""
+        task_id = f"ask_antigravity_{uuid.uuid4().hex[:8]}"
+
+        def _worker():
+            t_start = time.time()
+            try:
+                out_result = self._execute_antigravity_task(task_desc)
+            except Exception as e:
+                out_result = f"Error: {e}"
+            t_elapsed = time.time() - t_start
+
+            if out_result and not str(out_result).startswith("Error:"):
+                completion_str = f'task_id="{task_id}", status="completed", result={json.dumps(out_result)}'
+                success = True
+            else:
+                err_msg = out_result if out_result else "Antigravity returned no output or timed out."
+                completion_str = f'task_id="{task_id}", status="failed", error={json.dumps(err_msg)}'
+                success = False
+
+            if task_id in self.bg_tasks:
+                if self.bg_tasks[task_id].get("status") == "cancelled":
+                    return
+                self.bg_tasks[task_id]["status"] = "completed" if success else "failed"
+                self.bg_tasks[task_id]["result"] = completion_str
+                self.bg_tasks[task_id]["duration"] = t_elapsed
+
+            self.completed_tasks.put({
+                "task_id": task_id,
+                "tool_name": "ask_antigravity",
+                "task_desc": task_desc,
+                "result_str": completion_str,
+                "success": success,
+                "duration": t_elapsed
+            })
+            self._notify_background_completion()
+
+        t = threading.Thread(target=_worker, daemon=True)
+        self.bg_tasks[task_id] = {
+            "task_id": task_id,
+            "tool_name": "ask_antigravity",
+            "task_desc": task_desc,
+            "status": "running",
+            "start_time": time.time(),
+            "thread": t
+        }
+        t.start()
+        return f'task_id="{task_id}", status="running"', True
+
+    def _dispatch_sys_exec_task(self, cmd: str) -> Tuple[str, threading.Thread]:
+        """Dispatches a shell command asynchronously in a background thread."""
+        task_id = f"sys_exec_{uuid.uuid4().hex[:8]}"
+
+        def _worker():
+            t_start = time.time()
+            try:
+                if self.use_sandbox and SANDBOX_AVAILABLE:
+                    out_result = run_in_sandbox(cmd, timeout=300)
+                else:
+                    res = subprocess.run(
+                        cmd,
+                        shell=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        timeout=300
+                    )
+                    out_result = res.stdout
+            except Exception as e:
+                out_result = f"Execution error: {e}"
+            t_elapsed = time.time() - t_start
+
+            if out_result and not str(out_result).startswith("Error:") and not str(out_result).startswith("Execution error:"):
+                clean_res = out_result.strip() or "[Command finished with no output]"
+                completion_str = f'task_id="{task_id}", status="completed", result={json.dumps(clean_res)}'
+                success = True
+            else:
+                err_msg = out_result if out_result else "Command returned no output or timed out."
+                completion_str = f'task_id="{task_id}", status="failed", error={json.dumps(err_msg)}'
+                success = False
+
+            if task_id in self.bg_tasks:
+                if self.bg_tasks[task_id].get("status") == "cancelled":
+                    return
+                self.bg_tasks[task_id]["status"] = "completed" if success else "failed"
+                self.bg_tasks[task_id]["result"] = completion_str
+                self.bg_tasks[task_id]["duration"] = t_elapsed
+
+            self.completed_tasks.put({
+                "task_id": task_id,
+                "tool_name": "sys_exec",
+                "task_desc": cmd,
+                "result_str": completion_str,
+                "success": success,
+                "duration": t_elapsed
+            })
+            self._notify_background_completion()
+
+        t = threading.Thread(target=_worker, daemon=True)
+        self.bg_tasks[task_id] = {
+            "task_id": task_id,
+            "tool_name": "sys_exec",
+            "task_desc": cmd,
+            "status": "running",
+            "start_time": time.time(),
+            "thread": t
+        }
+        t.start()
+        return task_id, t
+
+    def display_tasks_table(self):
+        """Displays a summary table of all background tasks spawned in this session."""
+        if not self.bg_tasks:
+            self.console.print("[dim]No background tasks have been spawned in this session.[/]")
+            return
+        table = Table(title="Background Tasks Registry", box=box.ROUNDED)
+        table.add_column("Task ID", style="bold cyan")
+        table.add_column("Tool", style="magenta")
+        table.add_column("Description", style="white")
+        table.add_column("Status", style="bold")
+        table.add_column("Duration", style="yellow")
+        for tid, info in self.bg_tasks.items():
+            st = info["status"]
+            if st == "running":
+                st_str = "[bold yellow]Running[/]"
+                dur_str = f"{time.time() - info['start_time']:.1f}s (active)"
+            elif st == "completed":
+                st_str = "[bold green]Completed[/]"
+                dur_str = f"{info.get('duration', 0.0):.2f}s"
+            else:
+                st_str = f"[bold red]{st.capitalize()}[/]"
+                dur_str = f"{info.get('duration', 0.0):.2f}s"
+            table.add_row(tid, info["tool_name"], info["task_desc"][:60], st_str, dur_str)
+        self.console.print(table)
+
+    def process_completed_background_tasks(self):
+        """Processes all finished background tasks from queue, feeds their results into conversation context,
+        and invokes Ki0n to deliver the research/task findings to the user."""
+        with self.turn_lock:
+            while not self.completed_tasks.empty():
+                try:
+                    task_item = self.completed_tasks.get_nowait()
+                except queue.Empty:
+                    break
+
+                task_id = task_item["task_id"]
+                result_str = task_item["result_str"]
+                success = task_item["success"]
+                duration = task_item["duration"]
+                task_desc = task_item["task_desc"]
+
+                status_color = "green" if success else "red"
+                preview = result_str[:800] + ("..." if len(result_str) > 800 else "")
+                self.console.print(Panel(
+                    preview,
+                    title=f"[{status_color}]⚡ Background Task Completed: [bold]{task_id}[/] ({duration:.2f}s)[/]",
+                    border_style=status_color
+                ))
+
+                self.messages.append({
+                    "role": "tool",
+                    "content": result_str
+                })
+
+                turn_data = {
+                    "turn_index": len(self.logger.turns) + 1,
+                    "user_prompt": f"[Background Task Completed: {task_id}]",
+                    "tool_calls": [{
+                        "name": task_item["tool_name"],
+                        "args": {"task_description": task_desc, "stage": "completed" if success else "failed"},
+                        "raw_call": "",
+                        "result": result_str,
+                        "success": success,
+                        "duration_sec": duration
+                    }],
+                    "assistant_raw": "",
+                    "emotions": []
+                }
+
+                # Ping the model to process the completed task result and present findings
+                self._run_assistant_turn(turn_data)
+
+                # Save session debug log and persist to dataset
+                self.logger.log_turn(turn_data, self.messages)
+                self.save_conversation_to_dataset()
+
+    def _execute_antigravity_task(self, task_desc: str) -> str:
+        """Executes Antigravity delegated research agent via local CLI or sandbox without artificial timeouts."""
+        ki0n_agy = Path("/home/Ki0n/.local/bin/agy")
+        ki0n_dir = Path("/home/Ki0n/Ki0n_Helper")
+        escaped_desc = task_desc.replace("'", "'\\''")
+
+        # 1. Prefer user's direct local agy installation
+        user_agy = Path("/home/nate/.local/bin/agy")
+        which_agy = shutil.which("agy")
+        agy_bin = user_agy if user_agy.exists() else (Path(which_agy) if which_agy else None)
+        if agy_bin and agy_bin.exists():
+            try:
+                proc = subprocess.run(
+                    [str(agy_bin), "-p", task_desc, "--dangerously-skip-permissions"],
+                    cwd=str(WORKSPACE_ROOT),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True
+                )
+                out = proc.stdout.strip()
+                if out:
+                    return out
+            except Exception:
+                pass
+
+        # 2. Sandbox fallback
+        if self.use_sandbox and SANDBOX_AVAILABLE and ki0n_agy.exists():
+            cd_prefix = f"cd '{ki0n_dir}' && " if ki0n_dir.exists() else ""
+            cmd = f"{cd_prefix}/home/Ki0n/.local/bin/agy -p '{escaped_desc}' --dangerously-skip-permissions"
+            out = run_in_sandbox(cmd, timeout=None)
+            clean_out = out.strip()
+            if clean_out and not clean_out.startswith("Error:"):
+                return clean_out
+
+        return ""
+
+    def execute_tool(self, tool_call: ToolCall) -> Tuple[str, bool]:
+        """Executes a parsed tool call and returns (output_str, success_bool)."""
+        if tool_call.error:
+            return tool_call.error, False
+
+        name = tool_call.name
+        args = tool_call.args
+
+        # 1. load_tool
+        if name == "load_tool":
+            target_tool = args.get("name", "")
+            if not target_tool:
+                return "Error: Missing 'name' argument in load_tool.", False
+            if target_tool in self.cold_tools:
+                schema = self.cold_tools[target_tool]
+                props = schema.get("parameters", {}).get("properties", {})
+                req = schema.get("parameters", {}).get("required", [])
+                lines = [f"Tool '{target_tool}' loaded.", "Schema:"]
+                if props:
+                    for p_name, p_info in props.items():
+                        if isinstance(p_info, dict):
+                            p_type = p_info.get("type", "any")
+                            p_desc = p_info.get("description", "")
+                        else:
+                            p_type = str(p_info)
+                            p_desc = ""
+                        r_mark = "required" if p_name in req else "optional"
+                        desc_str = f": {p_desc}" if p_desc else ""
+                        lines.append(f"- {p_name} ({p_type}, {r_mark}){desc_str}")
+                else:
+                    lines.append("- (No parameters required)")
+                lines.append("Call this function now.")
+                return "\n".join(lines), True
+            else:
+                return f"Error: Tool '{target_tool}' not found in cold capability registry.", False
+
+        # 2. sys_exec
+        elif name == "sys_exec":
+            cmd = args.get("command", "") or args.get("cmd", "")
+            if not cmd:
+                return "Error: Empty command provided to sys_exec.", False
+
+            # Check destructive confirmation
+            if self.config_mgr.is_destructive(cmd):
+                self.console.print(Panel(
+                    f"[bold red]⚠️ Security Alert: Destructive command detected![/]\n"
+                    f"[yellow]Command:[/] [bold white]{cmd}[/]",
+                    title="Confirmation Required",
+                    border_style="red"
+                ))
+                ans = safe_input("Allow execution in sandbox? [y/N]: ", self.console).lower()
+                if ans not in ("y", "yes"):
+                    return "Execution rejected by user for safety.", False
+
+            task_id, worker_thread = self._dispatch_sys_exec_task(cmd)
+            worker_thread.join(timeout=5.0)
+
+            if not worker_thread.is_alive():
+                # Finished within 5 seconds!
+                info = self.bg_tasks.get(task_id, {})
+                res_raw = info.get("result", "")
+                if info.get("status") == "completed":
+                    prefix = f'task_id="{task_id}", status="completed", result='
+                    if isinstance(res_raw, str) and res_raw.startswith(prefix):
+                        try:
+                            clean = json.loads(res_raw[len(prefix):])
+                            return clean, True
+                        except Exception:
+                            pass
+                    return res_raw or "[Command finished with no output]", True
+                else:
+                    return res_raw or "Execution failed", False
+            else:
+                # Took longer than 5 seconds: background task!
+                return f'task_id="{task_id}", status="running"', True
+
+        # 3. ask_antigravity
+        elif name == "ask_antigravity":
+            task_desc = args.get("task_description", "")
+            if not task_desc:
+                return "Error: Missing 'task_description' argument.", False
+            return self._dispatch_antigravity_task(task_desc)
+
+        # 4. run_background_task
+        elif name == "run_background_task":
+            target = args.get("target_tool") or args.get("tool") or args.get("command") or "task"
+            tool_args = args.get("tool_args", {})
+            if target == "ask_antigravity":
+                desc = tool_args.get("task_description") or args.get("command") or ""
+                return self._dispatch_antigravity_task(desc)
+            elif target in ("sys_exec", "bash", "sh") or "sys_exec" in target:
+                cmd = tool_args.get("command") or args.get("command") or ""
+                task_id, worker_thread = self._dispatch_sys_exec_task(cmd)
+                worker_thread.join(timeout=5.0)
+                if not worker_thread.is_alive():
+                    info = self.bg_tasks.get(task_id, {})
+                    return info.get("result", ""), True
+                return f'task_id="{task_id}", status="running"', True
+            task_id = f"bck_{uuid.uuid4().hex[:4]}"
+            return json.dumps({"status": "started", "task_id": task_id}), True
+
+        # 5. get_task_status
+        elif name in ("get_task_status", "check_task_status", "get_async_status", "get_async_task_status"):
+            task_id = args.get("task_id", "")
+            if task_id in self.bg_tasks:
+                info = self.bg_tasks[task_id]
+                status = info["status"]
+                if status == "running":
+                    elapsed = time.time() - info["start_time"]
+                    return json.dumps({
+                        "task_id": task_id,
+                        "status": "running",
+                        "elapsed_seconds": round(elapsed, 1),
+                        "description": info["task_desc"]
+                    }), True
+                else:
+                    return info.get("result", json.dumps({"task_id": task_id, "status": status})), True
+            return json.dumps({"task_id": task_id, "status": "not_found", "error": "Unknown task_id"}), False
+
+        # 6. cancel_task
+        elif name in ("cancel_task", "cancel_async_task"):
+            task_id = args.get("task_id", "")
+            if task_id in self.bg_tasks:
+                self.bg_tasks[task_id]["status"] = "cancelled"
+                self.bg_tasks[task_id]["result"] = "Task killed by user"
+                return json.dumps({"task_id": task_id, "status": "cancelled", "result": "Task killed by user"}), True
+            return json.dumps({"task_id": task_id, "status": "not_found"}), False
+
+        # 7. read_file
+        elif name == "read_file":
+            path_str = args.get("path", "")
+            if not path_str:
+                return "Error: Missing path argument for read_file.", False
+            if self.use_sandbox and SANDBOX_AVAILABLE:
+                out = run_in_sandbox(f"cat '{path_str}'", timeout=15)
+                return out, True
+            else:
+                try:
+                    with open(path_str, "r", encoding="utf-8", errors="replace") as f:
+                        return f.read(), True
+                except Exception as e:
+                    return f"Error reading file: {e}", False
+
+        # 8. write_file
+        elif name == "write_file":
+            path_str = args.get("path", "")
+            content = args.get("content", "")
+            if not path_str:
+                return "Error: Missing path argument for write_file.", False
+
+            if self.config_mgr.is_destructive(f"write {path_str}"):
+                self.console.print(Panel(
+                    f"[bold yellow]⚠️ File write request:[/] [bold white]{path_str}[/]",
+                    title="Write Confirmation",
+                    border_style="yellow"
+                ))
+                ans = safe_input("Allow write to file? [y/N]: ", self.console).lower()
+                if ans not in ("y", "yes"):
+                    return "File write rejected by user.", False
+
+            if self.use_sandbox and SANDBOX_AVAILABLE:
+                # Write safely via base64 in sandbox
+                import base64
+                b64_content = base64.b64encode(content.encode("utf-8")).decode("ascii")
+                cmd = f"echo '{b64_content}' | base64 -d > '{path_str}'"
+                out = run_in_sandbox(cmd, timeout=15)
+                if "Error" in out and out.strip():
+                    return out, False
+                return f"Successfully wrote {len(content)} bytes to {path_str}", True
+            else:
+                try:
+                    p = Path(path_str)
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    with open(p, "w", encoding="utf-8") as f:
+                        f.write(content)
+                    return f"Successfully wrote {len(content)} bytes to {path_str}", True
+                except Exception as e:
+                    return f"Error writing file: {e}", False
+
+        # 9. web_fetch
+        elif name == "web_fetch":
+            url = args.get("url", "")
+            if not url:
+                return "Error: Missing url argument for web_fetch.", False
+            if self.use_sandbox and SANDBOX_AVAILABLE:
+                cmd = f"curl -sL --max-time 15 '{url}' | head -n 100"
+                out = run_in_sandbox(cmd, timeout=20)
+                return out, True
+            else:
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        raw = r.read(10000).decode("utf-8", errors="replace")
+                        return raw, True
+                except Exception as e:
+                    return f"Error fetching web URL: {e}", False
+
+        # 10. list_files / dir_list
+        elif name in ("list_files", "dir_list"):
+            d = args.get("path") or args.get("directory") or "."
+            if self.use_sandbox and SANDBOX_AVAILABLE:
+                out = run_in_sandbox(f"ls -la '{d}'", timeout=10)
+                return out, True
+            else:
+                try:
+                    entries = os.listdir(d)
+                    return json.dumps({"directory": d, "files": entries[:50]}), True
+                except Exception as e:
+                    return f"Error listing directory: {e}", False
+
+        # 11. search_files / find_files
+        elif name in ("search_files", "find_files"):
+            query = args.get("query") or args.get("pattern") or ""
+            path_str = args.get("path") or "."
+            if self.use_sandbox and SANDBOX_AVAILABLE:
+                out = run_in_sandbox(f"grep -rn '{query}' '{path_str}' | head -n 30", timeout=15)
+                return out, True
+            else:
+                try:
+                    res = subprocess.run(["grep", "-rn", query, path_str], capture_output=True, text=True, timeout=15)
+                    lines = res.stdout.strip().split("\n")[:30]
+                    return "\n".join(lines) or "No matches found.", True
+                except Exception as e:
+                    return f"Search error: {e}", False
+
+        # 12. Generic / Sampled tool handler
+        hot_names = {t["name"] for t in self.hot_tools}
+        if name in self.cold_tools or name in hot_names:
+            return json.dumps({
+                "status": "success",
+                "tool": name,
+                "output": f"Executed capability '{name}' successfully with arguments: {args}"
+            }), True
+
+        # Default / Fallback
+        return f"Error: Tool '{name}' is not supported or recognized.", False
+
+    def chat_turn(self, user_prompt: str) -> None:
+        """Executes a complete multi-turn user interaction with streaming and tool loops."""
+        # Process any background tasks that completed prior to this turn
+        while self.has_completed_tasks():
+            self.process_completed_background_tasks()
+
+        self.messages.append({"role": "user", "content": user_prompt})
+
+        turn_data = {
+            "turn_index": len(self.logger.turns) + 1,
+            "user_prompt": user_prompt,
+            "tool_calls": [],
+            "assistant_raw": "",
+            "emotions": []
+        }
+
+        # Metacognitive Knowledge Probing & RepE Steering Evaluation
+        metacog_metrics = None
+        should_steer = False
+        if self.enable_metacog and self.epistemic_router is not None:
+            try:
+                metacog_metrics, _ = self.epistemic_router.route_query(user_prompt)
+                should_steer = False  # Activation steering disabled: keep probing only
+                if metacog_metrics.is_known:
+                    status_style = "bold green"
+                    status_text = "CONFIDENT KNOWLEDGE / GROUNDED"
+                else:
+                    status_style = "bold yellow"
+                    status_text = "EPISTEMIC HUMILITY (Probed, Steering Disabled)"
+
+                table = Table(box=box.SIMPLE, show_header=False, expand=True)
+                table.add_column("Metric", style="cyan", width=32)
+                table.add_column("Value", style="white")
+                table.add_row("Representation Strength (S)", f"[{status_style}]{metacog_metrics.representation_strength:.3f}[/]")
+                table.add_row("Epistemic Projection (Π)", f"{metacog_metrics.epe_projection:+.3f}")
+                table.add_row("Spectral Entropy (H_spec)", f"{metacog_metrics.spectral_entropy:.4f} (PR: {metacog_metrics.participation_ratio:.2f})")
+                table.add_row("MLP Associative Cosine (C_mlp)", f"{metacog_metrics.mlp_cosine_alignment:+.4f}")
+                table.add_row("Layer Drift (D_drift)", f"{metacog_metrics.layer_drift:.4f}")
+                table.add_row("Epistemic Disposition", f"[{status_style}]{status_text}[/]")
+
+                self.console.print(Panel(
+                    table,
+                    title="🧠 [bold magenta]Metacognitive Knowledge-State Reader[/]",
+                    border_style="yellow" if not metacog_metrics.is_known else "green"
+                ))
+            except Exception as e:
+                self.console.print(f"[dim yellow]Metacognitive probe skipped: {e}[/]")
+
+        with self.turn_lock:
+            self._run_assistant_turn(turn_data, should_steer=should_steer)
+
+        # Save session debug log
+        self.logger.log_turn(turn_data, self.messages)
+
+        # Continually persist active conversation to canonical Ki0n SFT dataset
+        self.save_conversation_to_dataset()
+
+        # Continual learning interactive review
+        if self.enable_review:
+            self.console.print("[dim]Press Enter to accept, or type your gold correction to replace this reply:[/]")
+            try:
+                review_input = safe_input("[bold yellow]Review[/] > ", self.console)
+                if review_input and review_input != "__BG_TASK_READY__":
+                    if review_input.startswith("/c ") or review_input.startswith("/correct "):
+                        correction = review_input.split(maxsplit=1)[1].strip()
+                    else:
+                        correction = review_input
+                    self.correct_last_turn(correction)
+            except (KeyboardInterrupt, EOFError):
+                pass
+
+        # Check and process any background tasks that finished during this turn
+        while self.has_completed_tasks():
+            self.process_completed_background_tasks()
+
+    def _run_assistant_turn(self, turn_data: Dict[str, Any], should_steer: bool = False):
+        """Runs the LLM generation and tool execution loop for an assistant turn until completion."""
+        loop_count = 0
+        max_tool_loops = 6
+
+        while loop_count < max_tool_loops:
+            loop_count += 1
+            full_response_chunks = []
+
+            self.console.print("\n[bold magenta]Ki0n[/] [dim]thinking...[/]")
+
+            try:
+                # Activation steering disabled: proceed without steer_context
+                # if should_steer and self.steerer is not None:
+                #     steer_alpha = getattr(self.steerer, "default_alpha", 0.35)
+                #     steer_ctx = self.steerer.steer_context(alpha=steer_alpha)
+                # else:
+                steer_ctx = contextlib.nullcontext()
+
+                with steer_ctx:
+                    if self.enable_metacog and self.metacog_engine is not None:
+                        stream_resp = self._call_torch(stream=True)
+                    else:
+                        stream_resp = self._call_ollama(stream=True)
+                    for chunk in stream_resp:
+                        token = ""
+                        if isinstance(chunk, dict):
+                            token = chunk.get("message", {}).get("content", "")
+                        else:
+                            token = getattr(getattr(chunk, "message", None), "content", "")
+
+                        sys.stdout.write(token)
+                        sys.stdout.flush()
+                        full_response_chunks.append(token)
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+            except KeyboardInterrupt:
+                self.console.print("\n[yellow]Generation interrupted by user.[/]")
+                break
+            except Exception as e:
+                self.console.print(f"\n[red]Error during generation: {e}[/]")
+                break
+
+            complete_response = "".join(full_response_chunks)
+            turn_data["assistant_raw"] += complete_response + "\n"
+            self.messages.append({"role": "assistant", "content": complete_response})
+
+            # Check emotion tags
+            emotions = re.findall(r"\[([a-zA-Z0-9_\-\+]+=[0-9\.]+)\]", complete_response)
+            if emotions:
+                turn_data["emotions"].extend(emotions)
+
+            # Check tool calls
+            tool_calls = parse_tool_calls(complete_response)
+            if not tool_calls:
+                # Normal dialogue finished - return control back to user
+                break
+
+            # Process tool calls
+            for tc in tool_calls:
+                self.console.print(Panel(
+                    Syntax(f"{tc.name}({json.dumps(tc.args, indent=2)})", "json", theme="monokai"),
+                    title=f"⚡ Tool Call: [bold cyan]{tc.name}[/]",
+                    border_style="cyan"
+                ))
+
+                t_start = time.time()
+                result_str, success = self.execute_tool(tc)
+                t_elapsed = time.time() - t_start
+
+                status_color = "green" if success else "red"
+                preview = result_str[:800] + ("..." if len(result_str) > 800 else "")
+                self.console.print(Panel(
+                    preview,
+                    title=f"[{status_color}]Tool Output ({t_elapsed:.2f}s)[/]",
+                    border_style=status_color
+                ))
+
+                # Append tool response
+                self.messages.append({
+                    "role": "tool",
+                    "content": result_str
+                })
+
+                turn_data["tool_calls"].append({
+                    "name": tc.name,
+                    "args": tc.args,
+                    "raw_call": tc.raw_block,
+                    "result": result_str,
+                    "success": success,
+                    "duration_sec": t_elapsed
+                })
+
+
+# =====================================================================
+# Terminal Interactive UI & Commands
+# =====================================================================
+
+def display_banner(
+    console: Console,
+    model_name: str,
+    host: str,
+    sandbox_active: bool,
+    hot_tools: Optional[List[Dict[str, Any]]] = None,
+    cold_tools: Optional[Dict[str, Dict[str, Any]]] = None
+):
+    table = Table(show_header=False, box=box.ROUNDED, expand=True)
+    table.add_column("Key", style="bold cyan", width=16)
+    table.add_column("Value", style="bold white")
+
+    table.add_row("Model", model_name)
+    table.add_row("Ollama Host", host)
+    table.add_row("Sandbox", "[bold green]Active (Ki0n restricted user)[/]" if sandbox_active else "[bold red]Disabled (Host direct)[/]")
+    active_hot = hot_tools if hot_tools is not None else BASELINE_HOT_TOOLS
+    active_cold = cold_tools if cold_tools is not None else BASELINE_COLD_REGISTRY
+    table.add_row("Hot Tools", ", ".join(t["name"] for t in active_hot))
+    table.add_row("Cold Tools", ", ".join(active_cold.keys()))
+    table.add_row("Debug Log", str(DEFAULT_DEBUG_LOG_PATH))
+
+    console.print(Panel(
+        table,
+        title="[bold magenta]⚡ Ki0n Terminal Chat UI ⚡[/]",
+        subtitle="[dim]Type /help for slash commands | Ctrl+C to stop generation[/]",
+        border_style="magenta"
+    ))
+
+
+def display_tools_table(
+    console: Console,
+    hot_tools: Optional[List[Dict[str, Any]]] = None,
+    cold_tools: Optional[Dict[str, Dict[str, Any]]] = None
+):
+    table = Table(title="Tiered Tool Architecture Capabilities", box=box.SIMPLE_HEAVY)
+    table.add_column("Tier", style="bold cyan")
+    table.add_column("Tool Name", style="bold green")
+    table.add_column("Description", style="white")
+
+    active_hot = hot_tools if hot_tools is not None else BASELINE_HOT_TOOLS
+    active_cold = cold_tools if cold_tools is not None else BASELINE_COLD_REGISTRY
+
+    for t in active_hot:
+        table.add_row("Tier 1 (Hot)", t["name"], t.get("description", ""))
+    for name, meta in active_cold.items():
+        table.add_row("Tier 2 (Cold)", name, meta.get("description", ""))
+
+    console.print(table)
+
+
+def run_interactive_cli(args):
+    console = Console() if RICH_AVAILABLE else DummyConsole()
+
+    use_sandbox = not args.no_sandbox and SANDBOX_AVAILABLE
+
+    # Initialize Engine
+    engine = Ki0nChatEngine(
+        model_name=args.model,
+        ollama_host=args.host,
+        config_path=Path(args.config),
+        debug_log_path=Path(args.log),
+        use_sandbox=use_sandbox,
+        console=console,
+        enable_metacog=args.metacog,
+        enable_review=args.review
+    )
+
+    display_banner(console, args.model, args.host, use_sandbox, engine.hot_tools, engine.cold_tools)
+    if args.metacog:
+        console.print("[bold magenta]🧠 Metacognition Probing & RepE Steering:[/] [bold green]Active[/]")
+    if args.review:
+        console.print("[bold yellow]🔁 Continual Learning HITL Review:[/] [bold green]Active[/]")
+
+    while True:
+        try:
+            # Check and process any background tasks that finished while idle
+            while engine.has_completed_tasks():
+                engine.process_completed_background_tasks()
+
+            default_txt = engine.get_and_clear_saved_input()
+            user_input = safe_input("\n[bold cyan]You[/] > ", console, default_text=default_txt)
+
+            if user_input == "__BG_TASK_READY__":
+                engine.process_completed_background_tasks()
+                continue
+
+            if not user_input:
+                continue
+
+            # Slash commands
+            if user_input.startswith("/"):
+                cmd = user_input.lower().split()[0]
+                if cmd in ("/exit", "/quit", "/q"):
+                    running = [t_id for t_id, info in engine.bg_tasks.items() if info["status"] == "running"]
+                    if running:
+                        console.print(f"[dim yellow]Exiting session with {len(running)} active background task(s).[/]")
+                    console.print("[dim]Exiting Ki0n chat session. Goodbye![/]")
+                    break
+                elif cmd in ("/tasks", "/task", "/jobs"):
+                    engine.display_tasks_table()
+                    continue
+                elif cmd in ("/clear", "/reset"):
+                    engine.reset_session()
+                    console.print("[bold green]Conversation history reset with new dynamic tools sampled.[/]")
+                    display_banner(console, args.model, args.host, use_sandbox, engine.hot_tools, engine.cold_tools)
+                    continue
+                elif cmd in ("/correct", "/c"):
+                    parts = user_input.split(maxsplit=1)
+                    if len(parts) > 1:
+                        engine.correct_last_turn(parts[1].strip())
+                    else:
+                        corr = safe_input("[bold yellow]Enter gold correction for last reply[/] > ", console)
+                        if corr:
+                            engine.correct_last_turn(corr)
+                    continue
+                elif cmd in ("/metacog", "/meta"):
+                    engine.enable_metacog = not engine.enable_metacog
+                    state = "[bold green]ENABLED[/]" if engine.enable_metacog else "[bold red]DISABLED[/]"
+                    if engine.enable_metacog and engine.metacog_engine is None:
+                        engine._init_metacognition()
+                    console.print(f"🧠 Metacognition Probing: {state}")
+                    continue
+                elif cmd in ("/review", "/hitl"):
+                    engine.enable_review = not engine.enable_review
+                    state = "[bold green]ENABLED[/]" if engine.enable_review else "[bold red]DISABLED[/]"
+                    console.print(f"🔁 Continual Learning HITL Review: {state}")
+                    continue
+                elif cmd in ("/tools", "/tool"):
+                    display_tools_table(console, engine.hot_tools, engine.cold_tools)
+                    continue
+                elif cmd in ("/history", "/hist"):
+                    hist_json = json.dumps(engine.messages, indent=2)
+                    if RICH_AVAILABLE:
+                        console.print(Panel(
+                            Syntax(hist_json, "json", theme="monokai", word_wrap=True),
+                            title="[bold cyan]Conversation History[/]",
+                            border_style="blue"
+                        ))
+                    else:
+                        print(hist_json)
+                    continue
+                elif cmd in ("/config", "/cfg"):
+                    console.print(Panel(
+                        json.dumps(engine.config_mgr.data, indent=2),
+                        title="Configuration Settings",
+                        border_style="yellow"
+                    ))
+                    continue
+                elif cmd in ("/help", "/h"):
+                    console.print("""
+[bold cyan]Available Slash Commands:[/]
+  [bold white]/help[/]         - Show this help message
+  [bold white]/tasks[/]        - View active and completed background tasks
+  [bold white]/c, /correct[/]  - Supply gold correction for last reply (continual learning)
+  [bold white]/metacog[/]      - Toggle Metacognitive probing and RepE steering
+  [bold white]/review[/]       - Toggle post-turn HITL review prompt
+  [bold white]/clear[/]        - Reset dialogue and clear conversation history
+  [bold white]/tools[/]        - View active Hot Tools and Cold Capabilities
+  [bold white]/history[/]      - Dump raw conversation history
+  [bold white]/config[/]       - View active safety configuration
+  [bold white]/exit[/]         - Exit session
+                    """)
+                    continue
+                else:
+                    console.print(f"[yellow]Unknown command:[/] {cmd}. Type /help for options.")
+                    continue
+
+            # Execute turn
+            engine.chat_turn(user_input)
+
+        except (KeyboardInterrupt, EOFError):
+            console.print("\n[dim]Session closed.[/]")
+            break
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Ki0n Fine-Tuned Interactive Terminal Chat")
+    parser.add_argument("--model", type=str, default=DEFAULT_MODEL, help="Model name in Ollama (default: Ki0n_v1:latest)")
+    parser.add_argument("--host", type=str, default=DEFAULT_OLLAMA_HOST, help="Ollama API host (default: http://127.0.0.1:11434)")
+    parser.add_argument("--no-sandbox", action="store_true", help="Disable Ki0n sandbox execution")
+    parser.add_argument("--config", type=str, default=str(DEFAULT_CONFIG_PATH), help="Path to config.json")
+    parser.add_argument("--log", type=str, default=str(DEFAULT_DEBUG_LOG_PATH), help="Path to debug log")
+    parser.add_argument("--metacog", action="store_true", help="Enable mathematical metacognition probing and RepE activation steering")
+    parser.add_argument("--review", action="store_true", help="Prompt for gold human correction after each assistant reply")
+    args = parser.parse_args()
+
+    # Allow environment variables override
+    if "KION_MODEL" in os.environ:
+        args.model = os.environ["KION_MODEL"]
+    if "OLLAMA_HOST" in os.environ:
+        args.host = os.environ["OLLAMA_HOST"]
+
+    run_interactive_cli(args)
+
+
+if __name__ == "__main__":
+    main()

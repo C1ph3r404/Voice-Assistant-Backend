@@ -1,0 +1,515 @@
+[colab] Using unique session 'kion-test'.
+.config/
+sample_data/
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/kion_coactive_dataset.jsonl' to '/content/kion_coactive_dataset.jsonl'
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/colab_cli/commands/execution.py:185 in exec_command                       │
+│                                                                              │
+│   182 │   │   │   )                                                          │
+│   183 │   │   │   state.prune_session(name)                                  │
+│   184 │   │   │   raise typer.Exit(1)                                        │
+│ ❱ 185 │   │   raise e                                                        │
+│   186 │                                                                      │
+│   187 │   try:                                                               │
+│   188 │   │   is_nb = file and file.endswith(".ipynb")                       │
+│                                                                              │
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/colab_cli/commands/execution.py:175 in exec_command                       │
+│                                                                              │
+│   172 │   )                                                                  │
+│   173 │   try:                                                               │
+│   174 │   │   # Ensure we are in /content which is the standard Colab        │
+│       working directory                                                      │
+│ ❱ 175 │   │   runtime.execute_code(                                          │
+│   176 │   │   │   "import os; os.makedirs('/content', exist_ok=True);        │
+│       os.chdir('/content')"                                                  │
+│   177 │   │   )                                                              │
+│   178 │   except Exception as e:                                             │
+│                                                                              │
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/colab_cli/runtime.py:227 in execute_code                                  │
+│                                                                              │
+│   224 │   │   │   # execute_interactive returns the raw reply message        │
+│   225 │   │   │   reply_content = reply["content"] if reply else {"status":  │
+│       "error"}                                                               │
+│   226 │   │   else:                                                          │
+│ ❱ 227 │   │   │   reply = self.kernel_client.execute(code, **kwargs)         │
+│   228 │   │   │   if not reply:                                              │
+│   229 │   │   │   │   return []                                              │
+│   230 │   │   │   outputs = reply.get("outputs", [])                         │
+│                                                                              │
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/jupyter_kernel_client/client.py:287 in execute                            │
+│                                                                              │
+│   284 │   │   """                                                            │
+│   285 │   │   outputs = []                                                   │
+│   286 │   │   self._set_variables(variables)                                 │
+│ ❱ 287 │   │   reply = self._manager.client.execute_interactive(              │
+│   288 │   │   │   code,                                                      │
+│   289 │   │   │   silent=silent,                                             │
+│   290 │   │   │   store_history=store_history,                               │
+│                                                                              │
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/jupyter_kernel_client/wsclient.py:1073 in execute_interactive             │
+│                                                                              │
+│   1070 │   │   │   # wait for output and redisplay it                        │
+│   1071 │   │   │   while True:                                               │
+│   1072 │   │   │   │   if not self.connection_ready.is_set():                │
+│ ❱ 1073 │   │   │   │   │   raise RuntimeError("Connection was lost.")        │
+│   1074 │   │   │   │                                                         │
+│   1075 │   │   │   │   if timeout is not None:                               │
+│   1076 │   │   │   │   │   timeout = max(0, deadline - time.monotonic())     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+RuntimeError: Connection was lost.
+================================================================================
+REMOTE COLAB KION CO-ACTIVE MULTI-ADAPTER TRAINING (Phase: ALL)
+================================================================================
+Base Model        : Qwen/Qwen2.5-Coder-1.5B-Instruct
+Compute Device    : cuda
+Coactive Dataset  : /content/kion_coactive_dataset.jsonl
+Test Split Ratio  : 5.0%
+Memory Slots      : 64
+Probe Layers      : [6, 14, 22]
+Epochs            : 1
+Output Directory  : ./coactive_adapters
+================================================================================
+
+[1/6] Loading Tokenizer and Base Transformer Backbone...
+/usr/local/lib/python3.13/dist-packages/huggingface_hub/utils/_auth.py:138: UserWarning: 
+Error while fetching `HF_TOKEN` secret value from your vault: 'Requesting secret HF_TOKEN timed out. Secrets can only be fetched when running from the Colab UI.'.
+  warnings.warn(f"\nError while fetching `HF_TOKEN` secret value from your vault: '{str(e)}'.")
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+WARNING:huggingface_hub.utils._http:Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+config.json:   0%|          | 0.00/660 [00:00<?, ?B/s]
+tokenizer_config.json:   0%|          | 0.00/7.30k [00:00<?, ?B/s]
+vocab.json:   0%|          | 0.00/2.78M [00:00<?, ?B/s]
+merges.txt:   0%|          | 0.00/1.67M [00:00<?, ?B/s]
+tokenizer.json:   0%|          | 0.00/7.03M [00:00<?, ?B/s]
+[transformers] `torch_dtype` is deprecated! Use `dtype` instead!
+model.safetensors: reconstructing file:   0%|          |  0.00B / 3.09GB        
+model.safetensors: downloading bytes:           |  0.00B            
+Loading weights:   0%|          | 0/338 [00:00<?, ?it/s]
+generation_config.json:   0%|          | 0.00/242 [00:00<?, ?B/s]
+
+[2/6] Mounting simultaneous LoRA adapters: 'latent_memory' and 'metacognition'...
+Mounted primary Cognitive LoRA adapter: 'latent_memory'
+
+[3/6] Initializing LatentRecurrentMemory (Affect: 54-57, Epistemic: 63) and MetacognitiveHead...
+
+[4/6] Loading Unified Co-Active Dataset & Partitioning Held-Out Test Set...
+[+] Found dataset at: /content/kion_coactive_dataset.jsonl (7364.5 KB)
+Total Dataset Loaded : 3,602 records
+Train Split (coactive)  : 3,422 records (2,852 Latent, 570 Meta)
+Held-Out Test Split  : 180 records (150 Latent, 30 Meta)
+
+Evaluating Pre-Training Baseline on Held-Out Test Split...
+  Pre-Train Latent Loss: 3.5793 (PPL: 35.85)
+  Pre-Train Meta BCE   : 0.6821 | Accuracy: 55.6%
+
+[5/6] Commencing Co-Active Joint Training (1 epoch(s) across 3,422 training samples)...
+  [Step 10/855] Loss: 2.5107 | Elapsed: 0.9m | ETA: 77.8m | lr: 1.00e-04
+
+[+] Target max steps reached (10/10). Finishing run for checkpointing...
+
+[6/6] Saving trained co-active checkpoints and evaluation metrics...
+Packing artifacts into /content/coactive_adapters.tar.gz...
+Split /content/coactive_adapters.tar.gz into 6 download chunks (<=10MB each) with manifest: /content/coactive_dl_manifest.json
+================================================================================
+CO-ACTIVE MULTI-ADAPTER TRAINING & TEST EVALUATION COMPLETE!
+Saved artifacts to ./coactive_adapters and packaged into /content/coactive_adapters.tar.gz.
+================================================================================
+[colab] Downloaded '/content/coactive_dl_manifest.json' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0010/kion-test_manifest.json'
+[colab] Downloaded '/content/coactive_dl_part_00.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0010/kion-test_coactive_dl_part_00.bin'
+[colab] Downloaded '/content/coactive_dl_part_01.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0010/kion-test_coactive_dl_part_01.bin'
+[colab] Downloaded '/content/coactive_dl_part_02.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0010/kion-test_coactive_dl_part_02.bin'
+[colab] Downloaded '/content/coactive_dl_part_03.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0010/kion-test_coactive_dl_part_03.bin'
+[colab] Downloaded '/content/coactive_dl_part_04.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0010/kion-test_coactive_dl_part_04.bin'
+[colab] Downloaded '/content/coactive_dl_part_05.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0010/kion-test_coactive_dl_part_05.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_test_up_part_00.bin' to '/content/chk_part_00.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_test_up_part_01.bin' to '/content/chk_part_01.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_test_up_part_02.bin' to '/content/chk_part_02.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_test_up_part_03.bin' to '/content/chk_part_03.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_test_up_part_04.bin' to '/content/chk_part_04.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_test_up_part_05.bin' to '/content/chk_part_05.bin'
+[Launcher] Reassembling 6 checkpoint chunk(s)...
+[Launcher] Extracting pre-trained checkpoint /content/coactive_adapters_checkpoint.tar.gz...
+/tmp/ipykernel_4008/3108960789.py:23: DeprecationWarning: Python 3.14 will, by default, filter extracted tar archives and reject files or modify their metadata. Use the filter argument to control this behavior.
+  tar.extractall('/content')
+================================================================================
+REMOTE COLAB KION CO-ACTIVE MULTI-ADAPTER TRAINING (Phase: ALL)
+================================================================================
+Base Model        : Qwen/Qwen2.5-Coder-1.5B-Instruct
+Compute Device    : cuda
+Coactive Dataset  : /content/kion_coactive_dataset.jsonl
+Test Split Ratio  : 5.0%
+Memory Slots      : 64
+Probe Layers      : [6, 14, 22]
+Epochs            : 1
+Output Directory  : ./coactive_adapters
+================================================================================
+
+[1/6] Loading Tokenizer and Base Transformer Backbone...
+Loading weights:   0%|          | 0/338 [00:00<?, ?it/s]
+
+[2/6] Mounting simultaneous LoRA adapters: 'latent_memory' and 'metacognition'...
+Mounted primary Cognitive LoRA adapter: 'latent_memory'
+
+[3/6] Initializing LatentRecurrentMemory (Affect: 54-57, Epistemic: 63) and MetacognitiveHead...
+
+[+] Loading pre-trained checkpoint weights from: /content/coactive_adapters
+  Loaded trained LatentRecurrentMemory weights.
+  Loaded trained latent_memory LoRA weights.
+  Loaded trained MetacognitiveHead weights.
+
+[4/6] Loading Unified Co-Active Dataset & Partitioning Held-Out Test Set...
+[+] Found dataset at: /content/kion_coactive_dataset.jsonl (7364.5 KB)
+Total Dataset Loaded : 3,602 records
+Train Split (coactive)  : 3,422 records (2,852 Latent, 570 Meta)
+Held-Out Test Split  : 180 records (150 Latent, 30 Meta)
+
+Evaluating Pre-Training Baseline on Held-Out Test Split...
+  Pre-Train Latent Loss: 2.9496 (PPL: 19.10)
+  Pre-Train Meta BCE   : 0.5303 | Accuracy: 81.5%
+
+[5/6] Commencing Co-Active Joint Training (1 epoch(s) across 3,422 training samples)...
+  [Step 10/855] Loss: 2.4580 | Elapsed: 0.7m | ETA: 59.8m | lr: 1.00e-04
+  [Step 20/855] Loss: 1.4793 | Elapsed: 1.4m | ETA: 59.4m | lr: 9.99e-05
+
+[+] Target max steps reached (20/20). Finishing run for checkpointing...
+
+[6/6] Saving trained co-active checkpoints and evaluation metrics...
+Packing artifacts into /content/coactive_adapters.tar.gz...
+Split /content/coactive_adapters.tar.gz into 6 download chunks (<=10MB each) with manifest: /content/coactive_dl_manifest.json
+================================================================================
+CO-ACTIVE MULTI-ADAPTER TRAINING & TEST EVALUATION COMPLETE!
+Saved artifacts to ./coactive_adapters and packaged into /content/coactive_adapters.tar.gz.
+================================================================================
+[colab] Downloaded '/content/coactive_dl_manifest.json' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0020_resumed/kion-test_manifest.json'
+[colab] Downloaded '/content/coactive_dl_part_00.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0020_resumed/kion-test_coactive_dl_part_00.bin'
+[colab] Downloaded '/content/coactive_dl_part_01.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0020_resumed/kion-test_coactive_dl_part_01.bin'
+[colab] Downloaded '/content/coactive_dl_part_02.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0020_resumed/kion-test_coactive_dl_part_02.bin'
+[colab] Downloaded '/content/coactive_dl_part_03.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0020_resumed/kion-test_coactive_dl_part_03.bin'
+[colab] Downloaded '/content/coactive_dl_part_04.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0020_resumed/kion-test_coactive_dl_part_04.bin'
+[colab] Downloaded '/content/coactive_dl_part_05.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0020_resumed/kion-test_coactive_dl_part_05.bin'
+[kion-train] gpu-t4-s-kkb-ass1c2-2shnkxlyoh3hz | Hardware: T4 | Variant: GPU
+[colab] Using unique session 'kion-train'.
+.config/
+sample_data/
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/kion_coactive_dataset.jsonl' to '/content/kion_coactive_dataset.jsonl'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_part_kion-train_00.bin' to '/content/chk_part_00.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_part_kion-train_01.bin' to '/content/chk_part_01.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_part_kion-train_02.bin' to '/content/chk_part_02.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_part_kion-train_03.bin' to '/content/chk_part_03.bin'
+[Launcher] Reassembling 4 checkpoint chunk(s)...
+[Launcher] Extracting pre-trained checkpoint /content/coactive_adapters_checkpoint.tar.gz...
+/tmp/ipykernel_2980/2065877933.py:24: DeprecationWarning: Python 3.14 will, by default, filter extracted tar archives and reject files or modify their metadata. Use the filter argument to control this behavior.
+  tar.extractall('/content')
+================================================================================
+REMOTE COLAB KION CO-ACTIVE MULTI-ADAPTER TRAINING (Phase: HALF_1)
+================================================================================
+Base Model        : Qwen/Qwen2.5-Coder-1.5B-Instruct
+Compute Device    : cuda
+Coactive Dataset  : /content/kion_coactive_dataset.jsonl
+Test Split Ratio  : 5.0%
+Memory Slots      : 64
+Probe Layers      : [6, 14, 22]
+Epochs            : 1
+Output Directory  : ./coactive_adapters
+================================================================================
+
+[1/6] Loading Tokenizer and Base Transformer Backbone...
+/usr/local/lib/python3.13/dist-packages/huggingface_hub/utils/_auth.py:138: UserWarning: 
+Error while fetching `HF_TOKEN` secret value from your vault: 'Requesting secret HF_TOKEN timed out. Secrets can only be fetched when running from the Colab UI.'.
+  warnings.warn(f"\nError while fetching `HF_TOKEN` secret value from your vault: '{str(e)}'.")
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+WARNING:huggingface_hub.utils._http:Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+config.json:   0%|          | 0.00/660 [00:00<?, ?B/s]
+tokenizer_config.json:   0%|          | 0.00/7.30k [00:00<?, ?B/s]
+vocab.json:   0%|          | 0.00/2.78M [00:00<?, ?B/s]
+merges.txt:   0%|          | 0.00/1.67M [00:00<?, ?B/s]
+tokenizer.json:   0%|          | 0.00/7.03M [00:00<?, ?B/s]
+[transformers] `torch_dtype` is deprecated! Use `dtype` instead!
+model.safetensors: reconstructing file:   0%|          |  0.00B / 3.09GB        
+model.safetensors: downloading bytes:           |  0.00B            
+Loading weights:   0%|          | 0/338 [00:00<?, ?it/s]
+generation_config.json:   0%|          | 0.00/242 [00:00<?, ?B/s]
+
+[2/6] Mounting simultaneous LoRA adapters: 'latent_memory' and 'metacognition'...
+Mounted primary Cognitive LoRA adapter: 'latent_memory'
+
+[3/6] Initializing LatentRecurrentMemory (Affect: 54-57, Epistemic: 63) and MetacognitiveHead...
+
+[+] Loading pre-trained checkpoint weights from: /content/coactive_adapters
+  Loaded trained LatentRecurrentMemory weights.
+  Loaded trained latent_memory LoRA weights.
+  Loaded trained MetacognitiveHead weights.
+
+[4/6] Loading Unified Co-Active Dataset & Partitioning Held-Out Test Set...
+[+] Found dataset at: /content/kion_coactive_dataset.jsonl (7364.5 KB)
+[Phase 1/2] Selected FIRST HALF of dataset: 1,711 samples
+Total Dataset Loaded : 3,602 records
+Train Split (coactive)  : 1,711 records (1,415 Latent, 296 Meta)
+Held-Out Test Split  : 180 records (150 Latent, 30 Meta)
+
+Evaluating Pre-Training Baseline on Held-Out Test Split...
+  Pre-Train Latent Loss: 2.0134 (PPL: 7.49)
+  Pre-Train Meta BCE   : 0.1843 | Accuracy: 100.0%
+
+[5/6] Commencing Co-Active Joint Training (1 epoch(s) across 1,711 training samples)...
+  [Step 10/427] Loss: 1.6548 | Elapsed: 0.8m | ETA: 31.7m | lr: 9.99e-05
+  [Step 20/427] Loss: 1.8868 | Elapsed: 1.4m | ETA: 28.4m | lr: 9.95e-05
+  [Step 30/427] Loss: 2.0761 | Elapsed: 2.0m | ETA: 26.5m | lr: 9.88e-05
+  [Step 40/427] Loss: 1.2933 | Elapsed: 2.6m | ETA: 25.1m | lr: 9.79e-05
+  [Step 50/427] Loss: 1.6317 | Elapsed: 3.3m | ETA: 24.9m | lr: 9.67e-05
+  [Step 60/427] Loss: 1.3245 | Elapsed: 4.1m | ETA: 24.8m | lr: 9.53e-05
+  [Step 70/427] Loss: 1.2252 | Elapsed: 4.9m | ETA: 25.0m | lr: 9.36e-05
+  [Step 80/427] Loss: 1.4992 | Elapsed: 5.7m | ETA: 24.6m | lr: 9.17e-05
+  [Step 90/427] Loss: 1.0981 | Elapsed: 6.4m | ETA: 24.0m | lr: 8.95e-05
+  [Step 100/427] Loss: 1.7000 | Elapsed: 7.2m | ETA: 23.5m | lr: 8.72e-05
+  [Step 110/427] Loss: 1.0929 | Elapsed: 7.9m | ETA: 22.6m | lr: 8.47e-05
+  [Step 120/427] Loss: 1.1131 | Elapsed: 8.4m | ETA: 21.5m | lr: 8.19e-05
+  [Step 130/427] Loss: 0.9525 | Elapsed: 9.0m | ETA: 20.6m | lr: 7.90e-05
+  [Step 140/427] Loss: 1.1348 | Elapsed: 9.9m | ETA: 20.3m | lr: 7.60e-05
+  [Step 150/427] Loss: 1.0086 | Elapsed: 10.5m | ETA: 19.4m | lr: 7.28e-05
+  [Step 160/427] Loss: 0.6309 | Elapsed: 11.2m | ETA: 18.7m | lr: 6.95e-05
+  [Step 170/427] Loss: 1.2146 | Elapsed: 11.9m | ETA: 17.9m | lr: 6.61e-05
+  [Step 180/427] Loss: 1.3103 | Elapsed: 12.6m | ETA: 17.4m | lr: 6.26e-05
+  [Step 190/427] Loss: 1.0820 | Elapsed: 13.4m | ETA: 16.8m | lr: 5.90e-05
+  [Step 200/427] Loss: 1.0509 | Elapsed: 14.0m | ETA: 15.9m | lr: 5.54e-05
+  [Step 210/427] Loss: 0.3455 | Elapsed: 14.6m | ETA: 15.1m | lr: 5.18e-05
+  [Step 220/427] Loss: 0.8365 | Elapsed: 15.5m | ETA: 14.6m | lr: 4.81e-05
+  [Step 230/427] Loss: 0.8534 | Elapsed: 16.1m | ETA: 13.8m | lr: 4.45e-05
+  [Step 240/427] Loss: 0.7691 | Elapsed: 16.8m | ETA: 13.1m | lr: 4.09e-05
+  [Step 250/427] Loss: 0.6090 | Elapsed: 17.5m | ETA: 12.4m | lr: 3.74e-05
+  [Step 260/427] Loss: 0.5992 | Elapsed: 18.2m | ETA: 11.7m | lr: 3.39e-05
+  [Step 270/427] Loss: 0.2955 | Elapsed: 18.8m | ETA: 10.9m | lr: 3.05e-05
+  [Step 280/427] Loss: 0.7059 | Elapsed: 19.7m | ETA: 10.3m | lr: 2.72e-05
+  [Step 290/427] Loss: 0.6331 | Elapsed: 20.4m | ETA: 9.6m | lr: 2.41e-05
+  [Step 300/427] Loss: 0.6737 | Elapsed: 21.3m | ETA: 9.0m | lr: 2.11e-05
+  [Step 310/427] Loss: 0.5030 | Elapsed: 21.9m | ETA: 8.3m | lr: 1.82e-05
+  [Step 320/427] Loss: 0.9586 | Elapsed: 22.9m | ETA: 7.7m | lr: 1.56e-05
+  [Step 330/427] Loss: 1.2310 | Elapsed: 23.5m | ETA: 6.9m | lr: 1.31e-05
+  [Step 340/427] Loss: 0.2728 | Elapsed: 24.2m | ETA: 6.2m | lr: 1.08e-05
+  [Step 350/427] Loss: 0.7052 | Elapsed: 25.0m | ETA: 5.5m | lr: 8.73e-06
+  [Step 360/427] Loss: 0.9603 | Elapsed: 25.6m | ETA: 4.8m | lr: 6.89e-06
+  [Step 370/427] Loss: 0.9578 | Elapsed: 26.3m | ETA: 4.0m | lr: 5.29e-06
+  [Step 380/427] Loss: 0.5820 | Elapsed: 26.9m | ETA: 3.3m | lr: 3.93e-06
+  [Step 390/427] Loss: 0.5339 | Elapsed: 27.7m | ETA: 2.6m | lr: 2.82e-06
+  [Step 400/427] Loss: 0.5730 | Elapsed: 28.5m | ETA: 1.9m | lr: 1.97e-06
+  [Step 410/427] Loss: 0.8056 | Elapsed: 29.3m | ETA: 1.2m | lr: 1.39e-06
+  [Step 420/427] Loss: 0.6819 | Elapsed: 30.0m | ETA: 0.5m | lr: 1.07e-06
+
+--- [Epoch 1/1 Held-Out Test Evaluation] ---
+  Latent Loss  : 0.5463 (Perplexity: 1.73)
+  Meta BCE Loss: 0.0129
+  Meta Accuracy: 100.0% (27/27)
+  Epoch Duration: 1942.2s
+
+
+[6/6] Saving trained co-active checkpoints and evaluation metrics...
+Packing artifacts into /content/coactive_adapters.tar.gz...
+Split /content/coactive_adapters.tar.gz into 6 download chunks (<=10MB each) with manifest: /content/coactive_dl_manifest.json
+================================================================================
+CO-ACTIVE MULTI-ADAPTER TRAINING & TEST EVALUATION COMPLETE!
+Saved artifacts to ./coactive_adapters and packaged into /content/coactive_adapters.tar.gz.
+================================================================================
+[colab] Downloaded '/content/coactive_dl_manifest.json' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0428/kion-train_manifest.json'
+[colab] Downloaded '/content/coactive_dl_part_00.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0428/kion-train_coactive_dl_part_00.bin'
+[colab] Downloaded '/content/coactive_dl_part_01.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0428/kion-train_coactive_dl_part_01.bin'
+[colab] Downloaded '/content/coactive_dl_part_02.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0428/kion-train_coactive_dl_part_02.bin'
+[colab] Downloaded '/content/coactive_dl_part_03.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0428/kion-train_coactive_dl_part_03.bin'
+[colab] Downloaded '/content/coactive_dl_part_04.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0428/kion-train_coactive_dl_part_04.bin'
+[colab] Downloaded '/content/coactive_dl_part_05.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0428/kion-train_coactive_dl_part_05.bin'
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/colab_cli/commands/execution.py:185 in exec_command                       │
+│                                                                              │
+│   182 │   │   │   )                                                          │
+│   183 │   │   │   state.prune_session(name)                                  │
+│   184 │   │   │   raise typer.Exit(1)                                        │
+│ ❱ 185 │   │   raise e                                                        │
+│   186 │                                                                      │
+│   187 │   try:                                                               │
+│   188 │   │   is_nb = file and file.endswith(".ipynb")                       │
+│                                                                              │
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/colab_cli/commands/execution.py:175 in exec_command                       │
+│                                                                              │
+│   172 │   )                                                                  │
+│   173 │   try:                                                               │
+│   174 │   │   # Ensure we are in /content which is the standard Colab        │
+│       working directory                                                      │
+│ ❱ 175 │   │   runtime.execute_code(                                          │
+│   176 │   │   │   "import os; os.makedirs('/content', exist_ok=True);        │
+│       os.chdir('/content')"                                                  │
+│   177 │   │   )                                                              │
+│   178 │   except Exception as e:                                             │
+│                                                                              │
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/colab_cli/runtime.py:227 in execute_code                                  │
+│                                                                              │
+│   224 │   │   │   # execute_interactive returns the raw reply message        │
+│   225 │   │   │   reply_content = reply["content"] if reply else {"status":  │
+│       "error"}                                                               │
+│   226 │   │   else:                                                          │
+│ ❱ 227 │   │   │   reply = self.kernel_client.execute(code, **kwargs)         │
+│   228 │   │   │   if not reply:                                              │
+│   229 │   │   │   │   return []                                              │
+│   230 │   │   │   outputs = reply.get("outputs", [])                         │
+│                                                                              │
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/jupyter_kernel_client/client.py:287 in execute                            │
+│                                                                              │
+│   284 │   │   """                                                            │
+│   285 │   │   outputs = []                                                   │
+│   286 │   │   self._set_variables(variables)                                 │
+│ ❱ 287 │   │   reply = self._manager.client.execute_interactive(              │
+│   288 │   │   │   code,                                                      │
+│   289 │   │   │   silent=silent,                                             │
+│   290 │   │   │   store_history=store_history,                               │
+│                                                                              │
+│ /home/nate/.local/share/uv/tools/google-colab-cli/lib/python3.12/site-packag │
+│ es/jupyter_kernel_client/wsclient.py:1073 in execute_interactive             │
+│                                                                              │
+│   1070 │   │   │   # wait for output and redisplay it                        │
+│   1071 │   │   │   while True:                                               │
+│   1072 │   │   │   │   if not self.connection_ready.is_set():                │
+│ ❱ 1073 │   │   │   │   │   raise RuntimeError("Connection was lost.")        │
+│   1074 │   │   │   │                                                         │
+│   1075 │   │   │   │   if timeout is not None:                               │
+│   1076 │   │   │   │   │   timeout = max(0, deadline - time.monotonic())     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+RuntimeError: Connection was lost.
+[colab] Session 'kion-train' appears to be lost (404/401). Cleaning up.
+[colab] No active sessions found on server.
+[colab] Creating session 'kion-train'...
+[colab] Session READY.
+.config/
+sample_data/
+[colab] Upload failed: HTTPSConnectionPool(host='8080-gpu-t4-s-kkb-usw1b1-7l6aesbq5tf6-b.us-west1-1.prod.colab.dev', port=443): Max retries exceeded with url: /api/contents/content/kion_coactive_dataset.jsonl?authuser=0&colab-runtime-proxy-token=eyJhbGciOiJFUzI1NiIsImtpZCI6IjhJdy1ldyJ9.eyJhdWQiOiJncHUtdDQtcy1ra2ItdXN3MWIxLTdsNmFlc2JxNXRmNiIsImV4cCI6MTc4OTQ4MjMzNCwicG9ydCI6ODA4MH0.7JhaN7YhjgTIHcwEL--CaguaBfnyH0IYx0wkN_anh1fwmm-Pq3JCc-3x_3J7WgR0vygkXukCjAy_xvoNczUQKg (Caused by SSLError(SSLError(5, '[SSL: UNEXPECTED_EOF_WHILE_READING] unexpected eof while reading (_ssl.c:2580)')))
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/kion_coactive_dataset.jsonl' to '/content/kion_coactive_dataset.jsonl'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_p2_part_kion-train_00.bin' to '/content/chk_part_00.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_p2_part_kion-train_01.bin' to '/content/chk_part_01.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_p2_part_kion-train_02.bin' to '/content/chk_part_02.bin'
+[colab] Uploaded '/home/nate/Projects/AI/backend/data/training/_p2_part_kion-train_03.bin' to '/content/chk_part_03.bin'
+[Launcher] Reassembling 4 checkpoint chunk(s)...
+[Launcher] Extracting pre-trained checkpoint /content/coactive_adapters_checkpoint.tar.gz...
+/tmp/ipykernel_6035/1730701308.py:24: DeprecationWarning: Python 3.14 will, by default, filter extracted tar archives and reject files or modify their metadata. Use the filter argument to control this behavior.
+  tar.extractall('/content')
+================================================================================
+REMOTE COLAB KION CO-ACTIVE MULTI-ADAPTER TRAINING (Phase: HALF_2)
+================================================================================
+Base Model        : Qwen/Qwen2.5-Coder-1.5B-Instruct
+Compute Device    : cuda
+Coactive Dataset  : /content/kion_coactive_dataset.jsonl
+Test Split Ratio  : 5.0%
+Memory Slots      : 64
+Probe Layers      : [6, 14, 22]
+Epochs            : 1
+Output Directory  : ./coactive_adapters
+================================================================================
+
+[1/6] Loading Tokenizer and Base Transformer Backbone...
+/usr/local/lib/python3.13/dist-packages/huggingface_hub/utils/_auth.py:138: UserWarning: 
+Error while fetching `HF_TOKEN` secret value from your vault: 'Requesting secret HF_TOKEN timed out. Secrets can only be fetched when running from the Colab UI.'.
+  warnings.warn(f"\nError while fetching `HF_TOKEN` secret value from your vault: '{str(e)}'.")
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+WARNING:huggingface_hub.utils._http:Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+config.json:   0%|          | 0.00/660 [00:00<?, ?B/s]
+tokenizer_config.json:   0%|          | 0.00/7.30k [00:00<?, ?B/s]
+vocab.json:   0%|          | 0.00/2.78M [00:00<?, ?B/s]
+merges.txt:   0%|          | 0.00/1.67M [00:00<?, ?B/s]
+tokenizer.json:   0%|          | 0.00/7.03M [00:00<?, ?B/s]
+[transformers] `torch_dtype` is deprecated! Use `dtype` instead!
+model.safetensors: reconstructing file:   0%|          |  0.00B / 3.09GB        
+model.safetensors: downloading bytes:           |  0.00B            
+Loading weights:   0%|          | 0/338 [00:00<?, ?it/s]
+generation_config.json:   0%|          | 0.00/242 [00:00<?, ?B/s]
+
+[2/6] Mounting simultaneous LoRA adapters: 'latent_memory' and 'metacognition'...
+Mounted primary Cognitive LoRA adapter: 'latent_memory'
+
+[3/6] Initializing LatentRecurrentMemory (Affect: 54-57, Epistemic: 63) and MetacognitiveHead...
+
+[+] Loading pre-trained checkpoint weights from: /content/coactive_adapters
+  Loaded trained LatentRecurrentMemory weights.
+  Loaded trained latent_memory LoRA weights.
+  Loaded trained MetacognitiveHead weights.
+
+[4/6] Loading Unified Co-Active Dataset & Partitioning Held-Out Test Set...
+[+] Found dataset at: /content/kion_coactive_dataset.jsonl (7364.5 KB)
+[Phase 2/2] Selected SECOND HALF of dataset: 1,711 samples
+Total Dataset Loaded : 3,602 records
+Train Split (coactive)  : 1,711 records (1,437 Latent, 274 Meta)
+Held-Out Test Split  : 180 records (150 Latent, 30 Meta)
+
+Evaluating Pre-Training Baseline on Held-Out Test Split...
+  Pre-Train Latent Loss: 0.5463 (PPL: 1.73)
+  Pre-Train Meta BCE   : 0.0129 | Accuracy: 100.0%
+
+[5/6] Commencing Co-Active Joint Training (1 epoch(s) across 1,711 training samples)...
+  [Step 10/427] Loss: 0.3607 | Elapsed: 0.8m | ETA: 32.5m | lr: 9.99e-05
+  [Step 20/427] Loss: 0.6280 | Elapsed: 1.5m | ETA: 29.6m | lr: 9.95e-05
+  [Step 30/427] Loss: 0.8478 | Elapsed: 2.1m | ETA: 28.3m | lr: 9.88e-05
+  [Step 40/427] Loss: 0.5462 | Elapsed: 3.0m | ETA: 29.3m | lr: 9.79e-05
+  [Step 50/427] Loss: 0.7127 | Elapsed: 3.7m | ETA: 28.3m | lr: 9.67e-05
+  [Step 60/427] Loss: 0.5741 | Elapsed: 4.5m | ETA: 27.7m | lr: 9.53e-05
+  [Step 70/427] Loss: 0.5224 | Elapsed: 5.2m | ETA: 26.5m | lr: 9.36e-05
+  [Step 80/427] Loss: 0.8254 | Elapsed: 5.7m | ETA: 24.9m | lr: 9.17e-05
+  [Step 90/427] Loss: 0.6214 | Elapsed: 6.6m | ETA: 24.7m | lr: 8.95e-05
+  [Step 100/427] Loss: 1.1823 | Elapsed: 7.2m | ETA: 23.7m | lr: 8.72e-05
+  [Step 110/427] Loss: 0.7797 | Elapsed: 7.9m | ETA: 22.8m | lr: 8.47e-05
+  [Step 120/427] Loss: 0.5201 | Elapsed: 8.6m | ETA: 22.1m | lr: 8.19e-05
+  [Step 130/427] Loss: 0.5410 | Elapsed: 9.4m | ETA: 21.4m | lr: 7.90e-05
+  [Step 140/427] Loss: 0.3648 | Elapsed: 10.1m | ETA: 20.8m | lr: 7.60e-05
+  [Step 150/427] Loss: 0.6220 | Elapsed: 10.9m | ETA: 20.1m | lr: 7.28e-05
+  [Step 160/427] Loss: 0.6860 | Elapsed: 11.6m | ETA: 19.4m | lr: 6.95e-05
+  [Step 170/427] Loss: 0.6118 | Elapsed: 12.3m | ETA: 18.6m | lr: 6.61e-05
+  [Step 180/427] Loss: 0.4432 | Elapsed: 13.0m | ETA: 17.9m | lr: 6.26e-05
+  [Step 190/427] Loss: 0.7904 | Elapsed: 13.7m | ETA: 17.1m | lr: 5.90e-05
+  [Step 200/427] Loss: 0.5519 | Elapsed: 14.6m | ETA: 16.5m | lr: 5.54e-05
+  [Step 210/427] Loss: 0.5996 | Elapsed: 15.2m | ETA: 15.7m | lr: 5.18e-05
+  [Step 220/427] Loss: 0.3840 | Elapsed: 15.9m | ETA: 14.9m | lr: 4.81e-05
+  [Step 230/427] Loss: 0.4869 | Elapsed: 16.5m | ETA: 14.1m | lr: 4.45e-05
+  [Step 240/427] Loss: 0.1549 | Elapsed: 17.3m | ETA: 13.5m | lr: 4.09e-05
+  [Step 250/427] Loss: 0.2501 | Elapsed: 17.9m | ETA: 12.6m | lr: 3.74e-05
+  [Step 260/427] Loss: 0.2820 | Elapsed: 18.7m | ETA: 12.0m | lr: 3.39e-05
+  [Step 270/427] Loss: 0.5677 | Elapsed: 19.4m | ETA: 11.3m | lr: 3.05e-05
+  [Step 280/427] Loss: 4.4838 | Elapsed: 20.3m | ETA: 10.6m | lr: 2.72e-05
+  [Step 290/427] Loss: 0.3940 | Elapsed: 21.0m | ETA: 9.9m | lr: 2.41e-05
+  [Step 300/427] Loss: 0.3187 | Elapsed: 21.7m | ETA: 9.2m | lr: 2.11e-05
+  [Step 310/427] Loss: 0.3030 | Elapsed: 22.4m | ETA: 8.4m | lr: 1.82e-05
+  [Step 320/427] Loss: 0.1868 | Elapsed: 23.2m | ETA: 7.8m | lr: 1.56e-05
+  [Step 330/427] Loss: 0.4829 | Elapsed: 23.9m | ETA: 7.0m | lr: 1.31e-05
+  [Step 340/427] Loss: 0.2162 | Elapsed: 24.6m | ETA: 6.3m | lr: 1.08e-05
+  [Step 350/427] Loss: 0.4663 | Elapsed: 25.4m | ETA: 5.6m | lr: 8.73e-06
+  [Step 360/427] Loss: 0.3324 | Elapsed: 26.1m | ETA: 4.9m | lr: 6.89e-06
+  [Step 370/427] Loss: 0.5462 | Elapsed: 26.8m | ETA: 4.1m | lr: 5.29e-06
+  [Step 380/427] Loss: 0.8925 | Elapsed: 27.8m | ETA: 3.4m | lr: 3.93e-06
+  [Step 390/427] Loss: 0.2813 | Elapsed: 28.5m | ETA: 2.7m | lr: 2.82e-06
+  [Step 400/427] Loss: 0.1842 | Elapsed: 29.1m | ETA: 2.0m | lr: 1.97e-06
+  [Step 410/427] Loss: 0.4608 | Elapsed: 29.7m | ETA: 1.2m | lr: 1.39e-06
+  [Step 420/427] Loss: 0.4268 | Elapsed: 30.3m | ETA: 0.5m | lr: 1.07e-06
+
+--- [Epoch 1/1 Held-Out Test Evaluation] ---
+  Latent Loss  : 0.3036 (Perplexity: 1.35)
+  Meta BCE Loss: 0.0075
+  Meta Accuracy: 100.0% (27/27)
+  Epoch Duration: 1959.0s
+
+
+[6/6] Saving trained co-active checkpoints and evaluation metrics...
+Packing artifacts into /content/coactive_adapters.tar.gz...
+Split /content/coactive_adapters.tar.gz into 6 download chunks (<=10MB each) with manifest: /content/coactive_dl_manifest.json
+================================================================================
+CO-ACTIVE MULTI-ADAPTER TRAINING & TEST EVALUATION COMPLETE!
+Saved artifacts to ./coactive_adapters and packaged into /content/coactive_adapters.tar.gz.
+================================================================================
+[colab] Downloaded '/content/coactive_dl_manifest.json' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0855/kion-train_manifest.json'
+[colab] Downloaded '/content/coactive_dl_part_00.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0855/kion-train_coactive_dl_part_00.bin'
+[colab] Downloaded '/content/coactive_dl_part_01.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0855/kion-train_coactive_dl_part_01.bin'
+[colab] Downloaded '/content/coactive_dl_part_02.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0855/kion-train_coactive_dl_part_02.bin'
+[colab] Downloaded '/content/coactive_dl_part_03.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0855/kion-train_coactive_dl_part_03.bin'
+[colab] Downloaded '/content/coactive_dl_part_04.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0855/kion-train_coactive_dl_part_04.bin'
+[colab] Downloaded '/content/coactive_dl_part_05.bin' to '/home/nate/Projects/AI/backend/data/adapters/checkpoints/step_0855/kion-train_coactive_dl_part_05.bin'
