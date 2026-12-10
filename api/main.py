@@ -15,7 +15,6 @@ import numpy as np
 from fastapi import FastAPI, BackgroundTasks, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from concurrent.futures import ThreadPoolExecutor
-from faster_whisper import WhisperModel
 
 WORKSPACE_ROOT = Path(__file__).resolve().parent.parent.parent
 CONTINUAL_DATASET_PATH = WORKSPACE_ROOT / "backend" / "data" / "learning" / "continual_conversations.json"
@@ -50,20 +49,24 @@ app = FastAPI(title="Kion AI Backend Server", description="Ki0n Cognitive Assist
 # Thread pool for TTS generation
 _tts_pool = ThreadPoolExecutor(max_workers=2)
 
-active_sessions: Dict[str, Dict[str, Any]] = {}
+ENABLE_BACKEND_STT = os.environ.get("ENABLE_STT", "false").lower() in ("true", "1", "yes")
+whisper_model: Any = None
 
-whisper_model: Optional[WhisperModel] = None
-
-def get_whisper_model() -> WhisperModel:
+def get_whisper_model() -> Any:
     global whisper_model
+    if not ENABLE_BACKEND_STT:
+        return None
     if whisper_model is None:
         print("Loading Faster-Whisper (small.en) onto CPU (int8)...")
+        from faster_whisper import WhisperModel
         whisper_model = WhisperModel("small.en", device="cpu", compute_type="int8", cpu_threads=4)
         print("Faster-Whisper loaded successfully.")
     return whisper_model
 
 def transcribe_audio(audio_data: np.ndarray) -> str:
     model = get_whisper_model()
+    if model is None:
+        return ""
     segments, info = model.transcribe(
         audio_data,
         beam_size=1,
@@ -73,6 +76,8 @@ def transcribe_audio(audio_data: np.ndarray) -> str:
     return "".join(seg.text for seg in segments_list).strip()
 
 async def run_transcription(audio_bytes: bytearray) -> str:
+    if not ENABLE_BACKEND_STT:
+        return ""
     try:
         audio_np = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
         loop = asyncio.get_running_loop()
@@ -186,7 +191,10 @@ async def warmup_tts():
 
 @app.on_event("startup")
 async def warmup_stt():
-    """Pre-warm Faster-Whisper STT in a worker thread."""
+    """Pre-warm Faster-Whisper STT in a worker thread if enabled."""
+    if not ENABLE_BACKEND_STT:
+        print("Backend STT (Faster-Whisper) is disabled (start with --with-stt to enable).")
+        return
     loop = asyncio.get_running_loop()
     try:
         await loop.run_in_executor(None, get_whisper_model)
@@ -580,7 +588,14 @@ async def save_continual_conversation_endpoint(req: SaveContinualConversationReq
         explicit_old = m.old_content or m.original_content or m.rejected_content
         if explicit_old and explicit_old.strip():
             turn_entry["old_content"] = explicit_old.strip()
-        conv.append(turn_entry)
+        if conv and conv[-1]["role"] == kion_role and kion_role != "tool":
+            conv[-1]["content"] = f"{conv[-1]['content']} {content}".strip()
+            if "old_content" in turn_entry or "old_content" in conv[-1]:
+                prev_old = conv[-1].get("old_content", conv[-1]["content"])
+                new_old = turn_entry.get("old_content", content)
+                conv[-1]["old_content"] = f"{prev_old} {new_old}".strip()
+        else:
+            conv.append(turn_entry)
         if kion_role == "kion":
             emo_tags = re.findall(r"\[([a-zA-Z0-9_\-\+]+=[0-9\.]+)\]", content)
             emo_names = [e.split("=")[0].strip() for e in emo_tags]

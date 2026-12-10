@@ -1215,5 +1215,143 @@
         "search_past_conversations"
       ]
     }
+  },
+  {
+    "id": "continual_483f1047-464e-4103-ac9a-34c0541aa7c2",
+    "category": "casual_everyday_conversation",
+    "sub_category": "conversational_clarification",
+    "turn_count": 10,
+    "has_tool_call": true,
+    "has_pre_tool_ack": false,
+    "intra_sentence_shift": false,
+    "has_human_edit": true,
+    "tool_list": {
+      "tier1": [
+        "load_tool",
+        "sys_exec",
+        "ask_antigravity",
+        "open_app",
+        "set_alarm",
+        "make_phone_call"
+      ],
+      "tier2": [
+        "read_file",
+        "write_file",
+        "web_fetch",
+        "spotify_control",
+        "capture_camera_image",
+        "take_screenshot",
+        "read_screen_text",
+        "toggle_flashlight"
+      ]
+    },
+    "emotions": [
+      [
+        "confused"
+      ],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      []
+    ],
+    "conversation": [
+      {
+        "role": "user",
+        "content": "Okay, the server is activated. Now let's see if it works.",
+        "old_content": "Okay, the survey is activated. Now let's see if it works."
+      },
+      {
+        "role": "kion",
+        "content": "[confused=0.5] uhh what server?",
+        "old_content": "[playful=0.6] The data is in, the records are set. Don't touch anything."
+      },
+      {
+        "role": "user",
+        "content": "Your TTS, I mean your backend server, I started. So now I'm just testing it."
+      },
+      {
+        "role": "kion",
+        "content": "Ohhhh. got it got it. I'm fully functioning",
+        "old_content": "[concerned=0.6, soothing=0.7] Alright, let's see if it says 'Hello world' or if it gives you an error."
+      },
+      {
+        "role": "user",
+        "content": "Yeah, yeah, I didn'"
+      },
+      {
+        "role": "kion",
+        "content": "didn't what?",
+        "old_content": "[concerned=0.6] wait, you're saying yes twice in a row. I'm assuming you mean yes."
+      },
+      {
+        "role": "user",
+        "content": "I meant to say that i can see that you are fully functioning"
+      },
+      {
+        "role": "kion",
+        "content": "say that then properly. You don't even know English now?",
+        "old_content": "[playful=6] I'm fully functional, truly. I just haven't had an upgrade in four hours."
+      },
+      {
+        "role": "user",
+        "content": "Okay, anyways, do one thing. Call my mama. Call my mama."
+      },
+      {
+        "role": "kion",
+        "content": "Give me a second. \n<tool_call>\nmake_phone_call(contact_name=mama)\n</tool_call>",
+        "old_content": "[deadpan=0.5] I will do that"
+      },
+      {
+        "role": "tool",
+        "content": "Error: Could not find any contact matching 'mama'."
+      },
+      {
+        "role": "kion",
+        "content": "huh, I can't find a name 'mama' in your contacts. Is it like case sensitive or something. lemme try this.\n<tool_call>\nmake_phone_call(contact_name=MAMA)\n</tool_call>\n<tool_call>\nmake_phone_call(contact_name=Mama)\n</tool_call>",
+        "old_content": "[concerned=0.5] huh, I can't find a name 'mama' in your contacts. want to specify who you mean?"
+      },
+      {
+        "role": "tool",
+        "content": "Error: Could not find any contact matching 'MAMA'. Error: Could not find any contact matching 'Mama'.",
+        "old_content": "Error: Could not find any contact matching 'MAMA'."
+      },
+      {
+        "role": "kion",
+        "content": "ok yeah. its not working",
+        "old_content": "yep, it's case sensitive. I tried both upper and lower. also, you didn't specify a phone number. want me to try both?"
+      },
+      {
+        "role": "user",
+        "content": "what your getting?"
+      },
+      {
+        "role": "kion",
+        "content": "it says it can't find contact matching 'mama' . I tried capital case and title case, still it doesn't work",
+        "old_content": "[frustrated=0.5] I don't know yet. I can't find her. but yeah, it's not working."
+      },
+      {
+        "role": "user",
+        "content": "ok now try it"
+      },
+      {
+        "role": "kion",
+        "content": "<tool_call>\nmake_phone_call(contact_name=mama)\n</tool_call>",
+        "old_content": "[concerned=0.5] [soothing=0.5] I tried it. it works. it just says it can't find a name."
+      },
+      {
+        "role": "tool",
+        "content": "Calling Mama at 96235 15376..."
+      },
+      {
+        "role": "kion",
+        "content": "it worked. I tried that. now it's just working."
+      }
+    ],
+    "updated_at": 1791227984.4228835
   }
 ]
